@@ -35,10 +35,14 @@ export async function bootstrapSnapshotClientCredentials(stateDir, packageDir) {
   async function nativeExport(prefix, name) {
     for (const file of fs.readdirSync(dist).filter(file => file.startsWith(prefix) && file.endsWith('.mjs')).sort()) {
       const source = fs.readFileSync(path.join(dist, file), 'utf8');
-      const exports = source.match(/export \{([^}]+)\}/g)?.join('\n') ?? '';
-      const alias = exports.match(new RegExp('\\b' + name + ' as ([A-Za-z_$][\\w$]*)\\b'))?.[1];
-      if (alias) {
-        const value = (await import(pathToFileURL(path.join(dist, file)).href))[alias];
+      // Rolldown emits both compact named re-exports and minified aliases.
+      // Resolve the exact binding from the installed runtime, never a guessed alias.
+      const bindings = [...source.matchAll(/\bexport\s*\{([^{}]*)\}/g)]
+        .flatMap(match => match[1].split(',').map(binding => binding.trim()));
+      const entry = bindings.map(binding => binding.split(/\s+as\s+/))
+        .find(parts => parts[0] === name && parts.length <= 2);
+      if (entry) {
+        const value = (await import(pathToFileURL(path.join(dist, file)).href))[entry[1] ?? name];
         if (typeof value !== 'function') throw new Error('SNAPSHOT_NATIVE_CREDENTIAL_API_INVALID');
         return value;
       }
