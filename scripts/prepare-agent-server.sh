@@ -865,22 +865,57 @@ DefaultEnvironment=\"NODE_OPTIONS=${NODE_OPTIONS_VALUE}\" \"NODE_COMPILE_CACHE=$
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
-const root = process.argv[2];
+const root = fs.realpathSync(process.argv[2]);
 const packageRoot = path.join(root, 'openclaw');
 const companions = ['grammy', 'playwright', '@grammyjs/runner', '@grammyjs/transformer-throttler', '@buape/carbon', '@larksuiteoapi/node-sdk', '@slack/bolt'];
 const verifyImports = (names, cwd) => execFileSync(process.execPath,
   ['--input-type=module', '--eval', 'for (const name of process.argv.slice(1)) await import(name)', ...names],
   {cwd, stdio: 'inherit'});
+// A package-only rollback cannot retain a dependency outside the OpenClaw tree.
+function checkLinks(dir, boundary) {
+  for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) checkLinks(file, boundary);
+    else if (entry.isSymbolicLink()) {
+      const link = fs.readlinkSync(file);
+      if (path.isAbsolute(link) || !path.resolve(dir, link).startsWith(boundary + path.sep) ||
+          !fs.realpathSync(file).startsWith(boundary + path.sep)) {
+        throw new Error('Non-relocatable companion link: ' + file);
+      }
+    }
+  }
+}
 for (const name of companions) {
   const destination = path.join(packageRoot, 'node_modules', name);
-  // CJS NODE_PATH may resolve a global package that ESM cannot import.
-  if (!fs.existsSync(destination)) {
-    const target = path.join(root, name);
-    if (!fs.existsSync(path.join(target, 'package.json'))) throw new Error('Missing companion ' + name);
-    fs.mkdirSync(path.dirname(destination), {recursive:true});
-    // A dangling or foreign link is a blocker, never overwrite independent packages.
-    fs.symlinkSync(target, destination, 'dir');
+  const parent = path.dirname(destination);
+  const source = path.join(root, name);
+  // Never write through a linked package root, node_modules or scope directory.
+  for (const dir of [packageRoot, path.join(packageRoot, 'node_modules'), parent]) {
+    if (dir !== packageRoot && !fs.existsSync(dir)) fs.mkdirSync(dir);
+    if (!fs.lstatSync(dir).isDirectory()) throw new Error('Unexpected package parent: ' + dir);
   }
+  const existing = fs.lstatSync(destination, {throwIfNoEntry:false});
+  if (existing?.isDirectory()) continue; // npm already installed its own dependency.
+  const legacy = existing?.isSymbolicLink() ? fs.readlinkSync(destination) : undefined;
+  if (existing && (!legacy || path.resolve(parent, legacy) !== source)) {
+    throw new Error('Unexpected companion destination: ' + destination);
+  }
+  if (fs.realpathSync(source) !== source || !fs.statSync(path.join(source, 'package.json')).isFile()) {
+    throw new Error('Invalid companion source: ' + source);
+  }
+  const temp = fs.mkdtempSync(path.join(parent, '.golem-companion-'));
+  const staged = path.join(temp, 'package');
+  try {
+    fs.cpSync(source, staged, {recursive:true, verbatimSymlinks:true, mode:fs.constants.COPYFILE_FICLONE});
+    checkLinks(staged, staged);
+    // Only a recognized legacy link can be replaced. Keep it until the copy is ready.
+    if (legacy) fs.unlinkSync(destination);
+    try { fs.renameSync(staged, destination); }
+    catch (error) {
+      if (legacy) fs.symlinkSync(legacy, destination, 'dir');
+      throw error;
+    }
+  } finally { fs.rmSync(temp, {recursive:true, force:true}); }
 }
 verifyImports(companions, packageRoot);
 // Verify resolution from each shipped plugin too, where plugins import these companions.

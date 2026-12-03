@@ -31,6 +31,13 @@ The relay also reports the current OpenClaw connectivity state back to backend:
 - keeps retrying with backoff when a restarting gateway temporarily rejects a reconnect
 - sends `CONNECTED` immediately after the gateway connection is restored
 
+Enterprise `model.verify` gives each pre/post-inference `sessions.patch` metadata
+request a bounded 60-second response budget. Gateway readiness/hello does not
+prewarm the session handler: a successful cold patch on OpenClaw 2026.11.3 was
+observed at 16,882 ms. This does not change generic RPC/HTTP deadlines, retry
+model or inference, relax model/runtime identity or zero-fallback checks, or
+change abort/delete cleanup. An unanswered metadata request still fails closed.
+
 Model assignment writes keep a non-empty `agents.defaults.modelPolicy.allow`
 list synchronized with the selected primary and fallback models. Missing or
 empty allow-lists remain unrestricted.
@@ -616,7 +623,7 @@ provider routes and auth remain protected. Deploy with the matching backend
 canonical policy digest; do not disable owner, CAS or model fences.
 OAuth disconnect and startup of unchanged persisted Codex authority permit absent credentials for structural convergence only. Model/preflight activation remains credential-gated; unsupported routes and policy/owner/model fences remain enforced. Deploy with the matching backend canonical policy digest.
 
-Managed Linux runtime uses npm only; `NODE_PATH` points at `npm root -g` for CJS, while missing companion imports use package-local links and import checks. No pnpm binary or shim is installed. Rebuild provider OpenClaw snapshots and select new `activeSnapshotId` after a coordinated backend/Relay release. Existing agents migrate through backend Reinstall (#714), preserving data/settings and rebinding native service/runtime pin. Do not run this snapshot preparation script on existing agents for migration. Hermes and desktop connector builds remain outside this migration.
+Managed Linux runtime uses npm only; `NODE_PATH` points at `npm root -g` for CJS, while missing companions are copied into OpenClaw with relocatable internal links and verified by ESM import checks, so native rollback does not need the global packages. No pnpm binary or shim is installed. Rebuild provider OpenClaw snapshots and select new `activeSnapshotId` after a coordinated backend/Relay release. Existing agents migrate through backend Reinstall (#714), preserving data/settings and rebinding native service/runtime pin. Do not run this snapshot preparation script on existing agents for migration. Hermes and desktop connector builds remain outside this migration.
 
 Npm companion dependency checks use ESM import conditions from the installed OpenClaw and plugin directories, including import-only package exports.
 
@@ -947,3 +954,23 @@ Provider snapshots include the `golem-spreadsheet` command and Ubuntu engines, n
 Developer validation prerequisites: `apt-get install libreoffice-calc python3-uno python3-openpyxl python3-pil python3-xlrd python3-xlwt`, then `npm ci --prefix tools/golem-spreadsheets --ignore-scripts` and `npm run test:spreadsheets`. The full `npm test` runs these tests. Independent Apache POI fixtures and openpyxl/xlwt-generated files check VBA/package preservation, old signatures, strict OOXML, encodings, date systems, real formula calculation and rejected loss cases.
 
 An explicit deployment to an existing agent can run `bash scripts/install-spreadsheet-tools.sh [runtime-path] [bin-directory]` after installing the documented runtime dependencies. Installation uses isolated generations and an atomic symlink switch; it does not write skills, restart OpenClaw or modify agent configuration. It runs `golem-spreadsheet self-check` before activation and once installed (create → edit → LibreOffice recalculation → reread, including Cyrillic and leading zeros). Backend provisioning repeats the self-check and fails if the selected snapshot is missing dependencies; it never downloads engines/OS packages during per-agent provisioning. Future snapshots receive the same source installer. Updating this repository alone does not deploy to existing agents. After modifying deployed spreadsheet resources, run `python3 scripts/check-spreadsheet-bundle.py --write`; this pins the runtime and installer bytes into the prepare-script fingerprint so the canonical updater detects runtime changes; backend skill updates follow backend asset provisioning. Tests reject a stale bundle pin.
+
+Subscription model changes use the backend's pinned managed-runtime policy to
+persist an explicit ChatGPT Responses provider transport when target subscription
+credentials are present without API-key/custom-route intent. This repairs legacy
+Sol-only routing for subsequent model choices without replacing credentials,
+model/owner fences, or explicitly authored API endpoints. Ship the matching backend
+policy digest before retrying model selections; no fleet configuration is changed
+merely by publishing this code.
+
+### Shared OpenAI model catalog
+The backend owns `packages/managed-runtime-policy/src/openai-model-catalog.json`.
+Relay receives the exact catalog in `vendor/managed-runtime-policy/openai-model-catalog.json`
+via the policy distributor, never a separately maintained list. The catalog drives
+Codex conversational eligibility and optional native definitions. Prices, aliases,
+reasoning preferences and Fast Mode sent to UI use the same backend source.
+Catalog content participates in the managed-runtime digest; stale generated copies
+fail `policy:check`. Only backend distribution may update this pin. Add models in
+the canonical JSON, regenerate/sync, and ship matching backend/Relay artifacts.
+Catalog updates are not hot-reloaded and do not prove per-account entitlement;
+authentication, endpoint, purpose and owner fences are still checked at apply.
