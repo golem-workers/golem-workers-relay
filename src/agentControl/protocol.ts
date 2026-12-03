@@ -174,7 +174,7 @@ export const agentControlActionSchema = z.discriminatedUnion("kind", [
     kind: z.literal("codex.auth.import"),
     bundle: codexAuthBundleSchema,
   }),
-  z.object({ kind: z.literal("codex.auth.pool.sync"), revision: z.number().int().positive(), members: z.array(subscriptionPoolMemberSchema).max(32) }),
+  z.object({ kind: z.literal("codex.auth.pool.sync"), cronTransition: z.object({ migrationId:z.string().uuid(),sourceAccountId:z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),destinationAccountId:z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }).strict().optional(), revision: z.number().int().positive(), members: z.array(subscriptionPoolMemberSchema).max(32) }),
   z.object({ kind: z.literal("codex.auth.pool.status") }),
   z.object({ kind: z.literal("codex.auth.pool.exit"), revision: z.number().int().positive() }),
   z.object({
@@ -237,6 +237,7 @@ export const agentControlResultSchema = z.discriminatedUnion("kind", [
     ownerFenceVersion: z.literal(1).optional(),
     authorizationConfigVersion: z.literal(1).optional(),
     subscriptionPoolVersion: z.literal(1).optional(),
+    cronAccountTransitionVersion: z.literal(1).optional(),
     subscriptionBootstrapVersion: z.literal(1).optional(),
     subscriptionBootstrapHarnessVersion: z.literal(1).optional(),
     subscriptionPoolExitVersion: z.literal(1).optional(),

@@ -1,3 +1,4 @@
+import { prepareCronMigration } from "./cronMigrationRuntime.js";
 import { isAuthorizationReadbackOnly } from "./authorizationReconcileContext.js";
 import { readSubscriptionConfigRuntimeState } from "./subscriptionPoolRuntime.js";
 import { AgentControlError } from "./errors.js";
@@ -407,6 +408,7 @@ async function executeAgentControlUnfenced(input: {
               : input.action.kind === "codex.auth.pool.sync"
                 ? await syncSubscriptionPool({
                     configPath: input.configPath, revision: input.action.revision,
+                    ...(input.action.cronTransition ? {prepareCronMigration: ((transition)=>()=>prepareCronMigration(input.configPath,transition,(method,params)=>input.gateway.request(method,params),isAuthorizationReadbackOnly()))(input.action.cronTransition)} : {}),
                     ...(isAuthorizationReadbackOnly() ? { reconcileOnly: true } : {}),
                     members: input.action.members.map(member => ({
                       accountId: member.accountId, credentialVersion: member.credentialVersion, enabled: member.enabled,
@@ -639,6 +641,7 @@ async function readConfig(configPath: string, gateway: GatewayLike, includeRunti
     ownerFenceVersion: 1,
     authorizationConfigVersion: 1,
     subscriptionPoolVersion: 1,
+    cronAccountTransitionVersion: 1,
     subscriptionBootstrapVersion: 1,
     subscriptionBootstrapHarnessVersion: 1,
     ...(exitCapability ? { subscriptionPoolExitVersion: 1 as const } : {}),
