@@ -31,9 +31,10 @@ async function effectiveModel(configPath:string,current:z.infer<typeof view>){
  if(!r.ok||r.provider!=="openai")process.exit(2);console.log(r.provider+"/"+r.model);`,pathToFileURL(sdk).href],{timeout:60000,env:{...process.env,OPENCLAW_CONFIG_PATH:configPath,OPENCLAW_STATE_DIR:root,OPENCLAW_AGENT_DIR:path.join(root,"agents/main/agent")}}).catch(()=>{throw Error("CRON_MODEL_RESOLUTION_FAILED")});
  return z.string().regex(/^openai\/[A-Za-z0-9._-]+$/).parse(stdout.trim());
 }
-export async function prepareCronMigration(configPath:string,transition:Transition,request:Request,readOnly=false){
+export async function prepareCronMigration(configPath:string,transition:Transition|{migrationId:string;sourceProfile:string;destinationProfile:string},request:Request,readOnly=false,existingOnly=false){
  const id=z.string().uuid().parse(transition.migrationId),root=path.dirname(configPath);
- const source=subscriptionProfileId(transition.sourceAccountId),destination=subscriptionProfileId(transition.destinationAccountId);
+ const source="sourceProfile" in transition?transition.sourceProfile:subscriptionProfileId(transition.sourceAccountId),destination="destinationProfile" in transition?transition.destinationProfile:subscriptionProfileId(transition.destinationAccountId);
+ if(!source.startsWith("openai:")||!destination.startsWith("openai:"))throw Error("CRON_UNSUPPORTED_PROVIDER");
  if(source===destination)throw Error("CRON_ACCOUNT_UNCHANGED");
  const journal=path.join(root,"state","cron-subscription-"+id+".json");
  const db=path.join(root,"state/openclaw.sqlite"), cfg=JSON.parse(await fs.readFile(configPath,"utf8"));
@@ -42,7 +43,7 @@ export async function prepareCronMigration(configPath:string,transition:Transiti
  const read=(profileId:string,authorizationId:string)=>readBoundCronIds(db,storeKey,{provider:"openai",profileId,authorizationId});
  let manifest:z.infer<typeof saved>;
  try{manifest=saved.parse(JSON.parse(await fs.readFile(journal,"utf8")));}
- catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT" || readOnly)throw e;
+ catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT" || readOnly || existingOnly)throw e;
  const active=await grant(configPath,source);const jobs=[];
  for(const job of read(source,active).filter(j=>j.enabled)){
    const current=view.parse(await request("cron.get",{id:job.id}));
@@ -68,4 +69,9 @@ export async function prepareCronMigration(configPath:string,transition:Transiti
    if(!read(destination,active).some(j=>j.id===job.id))throw Error("CRON_REBIND_READBACK_FAILED");
  }
  };
+}
+
+export async function resumeLegacyCronMigration(configPath:string,id:string,destination:string,request:Request){
+ const migration=z.string().uuid().parse(id);const manifest=saved.parse(JSON.parse(await fs.readFile(path.join(path.dirname(configPath),"state","cron-subscription-"+migration+".json"),"utf8")));
+ return prepareCronMigration(configPath,{migrationId:migration,sourceProfile:manifest.source,destinationProfile:destination},request,false,true);
 }

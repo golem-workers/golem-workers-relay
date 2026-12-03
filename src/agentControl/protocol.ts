@@ -179,6 +179,7 @@ export const agentControlActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("codex.auth.pool.exit"), revision: z.number().int().positive() }),
   z.object({
     kind: z.literal("codex.auth.sync"),
+    cronResume: z.string().uuid().optional(),
     bundleVersion: z.number().int().positive(),
     bundle: codexAuthBundleSchema,
   }),
@@ -189,6 +190,7 @@ export const agentControlActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("codex.auth.clear"),
+    cronCapture: z.object({migrationId:z.string().uuid(),sourceProfile:z.string().min(1),destinationProfile:z.string().min(1)}).strict().optional(),
   }),
   z.object({
     kind: z.literal("github.auth.configure"),
