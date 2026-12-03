@@ -12,6 +12,13 @@ export type Transition={migrationId:string;sourceAccountId:string;destinationAcc
 type Request=(method:string,params:Record<string,unknown>)=>Promise<unknown>;
 const saved=z.object({migration:z.string(),source:z.string(),destination:z.string(),jobs:z.array(z.object({id:z.string(),revision:z.string(),model:z.string(),inherited:z.boolean().optional()}))});
 const view=z.object({id:z.string(),enabled:z.boolean(),configRevision:z.string().min(1),sessionTarget:z.string().optional(),sessionKey:z.string().optional(),payload:z.object({kind:z.string(),model:z.string().optional()})});
+const migrationConfig = z.object({
+ cron: z.object({store: z.unknown().optional()}).optional(),
+ agents: z.object({
+   entries: z.record(z.string(), z.unknown()).optional(),
+   list: z.array(z.object({id: z.string()})).optional(),
+ }).optional(),
+});
 async function grant(configPath:string,profile:string){
  const sdk=await resolveRuntimeAuthSdk(),root=path.dirname(configPath);
  const {stdout}=await promisify(execFile)(process.execPath,["--input-type=module","-e",`
@@ -37,7 +44,7 @@ export async function prepareCronMigration(configPath:string,transition:Transiti
  if(!source.startsWith("openai:")||!destination.startsWith("openai:"))throw Error("CRON_UNSUPPORTED_PROVIDER");
  if(source===destination)throw Error("CRON_ACCOUNT_UNCHANGED");
  const journal=path.join(root,"state","cron-subscription-"+id+".json");
- const db=path.join(root,"state/openclaw.sqlite"), cfg=JSON.parse(await fs.readFile(configPath,"utf8"));
+ const db=path.join(root,"state/openclaw.sqlite"), cfg=migrationConfig.parse(JSON.parse(await fs.readFile(configPath,"utf8")));
  if(cfg.cron?.store || (cfg.agents?.entries && Object.keys(cfg.agents.entries).some(k=>k!=="main")) || cfg.agents?.list?.some((a:{id:string})=>a.id!=="main"))throw Error("CRON_NONDEFAULT_STORE_REQUIRES_QUALIFICATION");
  const storeKey=path.join(root,"cron/jobs.json");
  const read=(profileId:string,authorizationId:string)=>readBoundCronIds(db,storeKey,{provider:"openai",profileId,authorizationId});
