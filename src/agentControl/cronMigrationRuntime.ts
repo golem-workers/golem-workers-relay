@@ -10,8 +10,8 @@ import {readBoundCronIds} from "./cronStoredAccount.js";
 import {applyReplacementCronEdits} from "./cronAccountTransition.js";
 export type Transition={migrationId:string;sourceAccountId:string;destinationAccountId:string};
 type Request=(method:string,params:Record<string,unknown>)=>Promise<unknown>;
-const saved=z.object({migration:z.string(),source:z.string(),destination:z.string(),jobs:z.array(z.object({id:z.string(),revision:z.string(),model:z.string()}))});
-const view=z.object({id:z.string(),enabled:z.boolean(),configRevision:z.string().min(1),payload:z.object({model:z.string().optional()})});
+const saved=z.object({migration:z.string(),source:z.string(),destination:z.string(),jobs:z.array(z.object({id:z.string(),revision:z.string(),model:z.string(),inherited:z.boolean().optional()}))});
+const view=z.object({id:z.string(),enabled:z.boolean(),configRevision:z.string().min(1),sessionTarget:z.string().optional(),sessionKey:z.string().optional(),payload:z.object({kind:z.string(),model:z.string().optional()})});
 async function grant(configPath:string,profile:string){
  const sdk=await resolveRuntimeAuthSdk(),root=path.dirname(configPath);
  const {stdout}=await promisify(execFile)(process.execPath,["--input-type=module","-e",`
@@ -19,6 +19,17 @@ async function grant(configPath:string,profile:string){
  const {t:capture}=await import(new URL("../authorization-DHoFdkD3.mjs",process.argv[1]));
  const g=await capture({profileId:process.argv[2],agentDir:process.env.OPENCLAW_AGENT_DIR,cfg,assertCurrent(){}});try{console.log(g.authorizationId)}finally{g.dispose()}`,pathToFileURL(sdk).href,profile],{timeout:30000,env:{...process.env,OPENCLAW_CONFIG_PATH:configPath,OPENCLAW_STATE_DIR:root,OPENCLAW_AGENT_DIR:path.join(root,"agents/main/agent")}}).catch(()=>{throw Error("CRON_ACTIVE_GRANT_UNCONFIRMED")});
  return z.string().regex(/^[a-f0-9]{64}$/).parse(stdout.trim());
+}
+async function effectiveModel(configPath:string,current:z.infer<typeof view>){
+ if(current.payload.model)return current.payload.model;
+ if(current.sessionTarget!=="isolated" || current.sessionKey || current.payload.kind!=="agentTurn")throw Error("CRON_MODEL_CONTEXT_UNSUPPORTED");
+ const root=path.dirname(configPath),sdk=await resolveRuntimeAuthSdk();
+ const {stdout}=await promisify(execFile)(process.execPath,["--input-type=module","-e",`
+ const fs=await import("node:fs/promises"),cfg=JSON.parse(await fs.readFile(process.env.OPENCLAW_CONFIG_PATH,"utf8"));
+ const {t:resolve}=await import(new URL("../model-selection-CvHmQSc1.mjs",process.argv[1]));
+ const r=await resolve({cfg,agentId:"main",agentDir:process.env.OPENCLAW_AGENT_DIR,agentConfigOverride:cfg.agents?.entries?.main,sessionEntry:{},payloadKind:"agentTurn"});
+ if(!r.ok||r.provider!=="openai")process.exit(2);console.log(r.provider+"/"+r.model);`,pathToFileURL(sdk).href],{timeout:60000,env:{...process.env,OPENCLAW_CONFIG_PATH:configPath,OPENCLAW_STATE_DIR:root,OPENCLAW_AGENT_DIR:path.join(root,"agents/main/agent")}}).catch(()=>{throw Error("CRON_MODEL_RESOLUTION_FAILED")});
+ return z.string().regex(/^openai\/[A-Za-z0-9._-]+$/).parse(stdout.trim());
 }
 export async function prepareCronMigration(configPath:string,transition:Transition,request:Request,readOnly=false){
  const id=z.string().uuid().parse(transition.migrationId),root=path.dirname(configPath);
@@ -35,9 +46,9 @@ export async function prepareCronMigration(configPath:string,transition:Transiti
  const active=await grant(configPath,source);const jobs=[];
  for(const job of read(source,active).filter(j=>j.enabled)){
    const current=view.parse(await request("cron.get",{id:job.id}));
-   if(!job.model || current.id!==job.id || !current.enabled || current.payload.model!==job.model)throw Error("CRON_MODEL_OR_REVISION_UNRESOLVED");
+   if(current.id!==job.id || !current.enabled || current.payload.model!==job.model)throw Error("CRON_MODEL_OR_REVISION_UNRESOLVED");
    if(!read(source,active).some(j=>j.id===job.id&&j.enabled&&j.model===job.model))throw Error("CRON_SNAPSHOT_CONFLICT");
-   jobs.push({id:job.id,revision:current.configRevision,model:job.model});
+   jobs.push({id:job.id,revision:current.configRevision,model:await effectiveModel(configPath,current),...(!job.model?{inherited:true}:{})});
  }
  manifest={migration:id,source,destination,jobs};
  const handle=await fs.open(journal,"wx",0o600);try{await handle.writeFile(JSON.stringify(manifest));await handle.sync();}finally{await handle.close()}
@@ -53,7 +64,7 @@ export async function prepareCronMigration(configPath:string,transition:Transiti
    if(read(destination,active).some(j=>j.id===job.id))continue; // reconciles a lost update receipt
    if(readOnly)throw Error("CRON_REBIND_REQUIRES_EXPLICIT_RESUME");
    const old={...job,enabled:true,profile:source};
-   await applyReplacementCronEdits(source,destination,[old],[{...old,revision:current.configRevision,model:current.payload.model??""}],request);
+   await applyReplacementCronEdits(source,destination,[old],[{...old,revision:current.configRevision,model:await effectiveModel(configPath,current)}],request);
    if(!read(destination,active).some(j=>j.id===job.id))throw Error("CRON_REBIND_READBACK_FAILED");
  }
  };
