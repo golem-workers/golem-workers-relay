@@ -21,3 +21,26 @@ export function replacementCronEdits(
     return { id: old.id, expectedRevision: now.revision, model: now.model, profile: destination };
   });
 }
+
+type GatewayRequest = (method: string, params: Record<string, unknown>) => Promise<unknown>;
+/** Caller supplies a trusted, complete inventory. Never derive it from a model name. */
+export async function applyReplacementCronEdits(
+  source: string, destination: string, before: readonly Job[], current: readonly Job[],
+  request: GatewayRequest,
+): Promise<string[]> {
+  const planned = replacementCronEdits(source, destination, before, current);
+  const completed: string[] = [];
+  for (const edit of planned) {
+    // One edit only: system-event jobs interpret this shape as account adoption,
+    // not payload conversion. No enabled flag: an operator disable always wins.
+    const base = edit.model.endsWith("@" + source)
+      ? edit.model.slice(0, -source.length - 1) : edit.model;
+    if (!base || base.includes("@")) throw new Error("Unresolved scheduled model");
+    await request("cron.update", {
+      id: edit.id, expectedConfigRevision: edit.expectedRevision,
+      patch: {payload: {kind:"agentTurn", model: base + "@" + destination}},
+    });
+    completed.push(edit.id);
+  }
+  return completed;
+}

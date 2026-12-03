@@ -16,3 +16,17 @@ describe("explicit subscription replacement",()=>{
     expect(()=>edits("A","B",[active],[active,active])).toThrow();
   });
 });
+
+import { applyReplacementCronEdits as apply } from "./cronAccountTransition.js";
+it("issues model-only adoption with actual Gateway CAS and no enable, schedule or prompt write", async()=>{
+ const job={...active,model:"openai/m@A"};
+ const calls:unknown[]=[];
+ expect(await apply("A","B",[job,disabled],[job,disabled],async(m,p)=>{calls.push([m,p]);})).toEqual(["daily"]);
+ expect(calls).toEqual([["cron.update",{id:"daily",expectedConfigRevision:"1",patch:{payload:{kind:"agentTurn",model:"openai/m@B"}}}]]);
+});
+it("does not retry or continue on a scheduler conflict", async()=>{
+ let calls=0;
+ const jobs=[active,{...active,id:"second"}];
+ await expect(apply("A","B",jobs,jobs,async()=>{calls++;throw Error("CAS");})).rejects.toThrow("CAS");
+ expect(calls).toBe(1);
+});
