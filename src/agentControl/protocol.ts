@@ -52,6 +52,7 @@ const subscriptionPoolMemberSchema = z.object({
   accountId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   credentialVersion: z.number().int().positive(),
   refreshedFromVersion: z.number().int().positive().optional(),
+  refreshedFromAccessHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   enabled: z.boolean(),
   bundle: codexAuthBundleSchema,
 }).strict();

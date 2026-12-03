@@ -410,7 +410,7 @@ async function executeAgentControlUnfenced(input: {
                     ...(isAuthorizationReadbackOnly() ? { reconcileOnly: true } : {}),
                     members: input.action.members.map(member => ({
                       accountId: member.accountId, credentialVersion: member.credentialVersion, enabled: member.enabled,
-                      ...(member.refreshedFromVersion !== undefined ? { refreshedFromVersion: member.refreshedFromVersion } : {}),
+                      ...(member.refreshedFromVersion !== undefined ? { refreshedFromVersion: member.refreshedFromVersion, refreshedFromAccessHash: member.refreshedFromAccessHash } : {}),
                       credential: { type: "oauth" as const, provider: "openai" as const, access: member.bundle.accessToken, refresh: member.bundle.refreshToken, expires: member.bundle.expiresAtMs, ...(member.bundle.email ? { email: member.bundle.email } : {}), ...(member.bundle.accountId ? { accountId: member.bundle.accountId } : {}), ...(member.bundle.chatgptPlanType ? { chatgptPlanType: member.bundle.chatgptPlanType } : {}) },
                     })),
                     refreshRuntimeAuth: () => refreshSubscriptionPoolAuth(input.gateway),

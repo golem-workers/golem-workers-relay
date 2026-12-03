@@ -152,6 +152,17 @@ let failureExit = 4;
 try {
  let raw = ""; for await (const chunk of process.stdin) raw += chunk;
  const input = JSON.parse(raw);
+ const {createHash}=await import("node:crypto");
+ const hash=v=>createHash("sha256").update(v).digest("hex");
+ let markRefresh;
+ if(!input.reconcileOnly && input.members.some(m=>m.enabled && m.refreshedFromAccessHash)){
+   // Fail before mutation on unqualified runtimes. Do not copy lifetime rows.
+   const url=new URL("../authorization-lifetime-CHmkIqNI.mjs",process.argv[1]);
+   const bytes=await (await import("node:fs/promises")).readFile(url);
+   if(hash(bytes)!=="9d5cbca1a471a0d36f6381ea1595fee95936e73b3455779e3faa144f3482838f") process.exit(2);
+   markRefresh=(await import(url.href)).t;
+   if(typeof markRefresh!=="function") process.exit(2);
+ }
  const { isDeepStrictEqual } = await import("node:util");
  const { updateAuthProfileStoreWithLock, ensureAuthProfileStoreAsync, ensureAuthProfileStore } = await import(process.argv[1]);
  failureExit = 5;
@@ -203,7 +214,19 @@ try {
     if (!isDeepStrictEqual(expected, actual)) process.exit(16);
     return false; // Public SDK transaction performs no auth-store save.
    }
-   (${updateSubscriptionPoolStore.toString()})(store, input.state, input.members); return true;
+   const previous={...store.profiles};
+   (${updateSubscriptionPoolStore.toString()})(store, input.state, input.members);
+   for(const [index,m] of input.members.entries()){
+     if(!m.enabled || !m.refreshedFromAccessHash) continue;
+     const id=input.state.members[index].profileId, old=previous[id], next=store.profiles[id];
+     if(!old || isDeepStrictEqual(old,next)) continue;
+     if(!old.accountId || old.accountId!==next.accountId || old.type!=="oauth" || old.provider!=="openai" ||
+        typeof old.access!=="string" || hash(old.access)!==m.refreshedFromAccessHash ||
+        m.refreshedFromVersion+1!==m.credentialVersion) continue;
+     const routing=c=>{const {access,refresh,expires,...rest}=c;return rest};
+     if(!old.refresh && !next.refresh && isDeepStrictEqual(routing(old),routing(next))) store.profiles[id]=markRefresh({...old,refresh:""},next);
+   }
+   return true;
   },
  });
  if (!updated) process.exit(3);
