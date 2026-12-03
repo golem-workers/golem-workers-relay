@@ -51,6 +51,8 @@ export type CodexAuthBundle = z.infer<typeof codexAuthBundleSchema>;
 const subscriptionPoolMemberSchema = z.object({
   accountId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
   credentialVersion: z.number().int().positive(),
+  refreshedFromVersion: z.number().int().positive().optional(),
+  refreshedFromAccessHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   enabled: z.boolean(),
   bundle: codexAuthBundleSchema,
 }).strict();
@@ -172,11 +174,12 @@ export const agentControlActionSchema = z.discriminatedUnion("kind", [
     kind: z.literal("codex.auth.import"),
     bundle: codexAuthBundleSchema,
   }),
-  z.object({ kind: z.literal("codex.auth.pool.sync"), revision: z.number().int().positive(), members: z.array(subscriptionPoolMemberSchema).max(32) }),
+  z.object({ kind: z.literal("codex.auth.pool.sync"), cronTransition: z.object({ migrationId:z.string().uuid(),sourceAccountId:z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),destinationAccountId:z.string().regex(/^[A-Za-z0-9_-]{1,128}$/) }).strict().optional(), revision: z.number().int().positive(), members: z.array(subscriptionPoolMemberSchema).max(32) }),
   z.object({ kind: z.literal("codex.auth.pool.status") }),
   z.object({ kind: z.literal("codex.auth.pool.exit"), revision: z.number().int().positive() }),
   z.object({
     kind: z.literal("codex.auth.sync"),
+    cronResume: z.string().uuid().optional(),
     bundleVersion: z.number().int().positive(),
     bundle: codexAuthBundleSchema,
   }),
@@ -187,6 +190,7 @@ export const agentControlActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("codex.auth.clear"),
+    cronCapture: z.object({migrationId:z.string().uuid(),sourceProfile:z.string().min(1),destinationProfile:z.string().min(1)}).strict().optional(),
   }),
   z.object({
     kind: z.literal("github.auth.configure"),
@@ -235,6 +239,7 @@ export const agentControlResultSchema = z.discriminatedUnion("kind", [
     ownerFenceVersion: z.literal(1).optional(),
     authorizationConfigVersion: z.literal(1).optional(),
     subscriptionPoolVersion: z.literal(1).optional(),
+    cronAccountTransitionVersion: z.literal(1).optional(),
     subscriptionBootstrapVersion: z.literal(1).optional(),
     subscriptionBootstrapHarnessVersion: z.literal(1).optional(),
     subscriptionPoolExitVersion: z.literal(1).optional(),

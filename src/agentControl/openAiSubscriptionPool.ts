@@ -15,6 +15,8 @@ export type PoolOAuthCredential = {
 export type SubscriptionPoolMember = {
   accountId: string;
   credentialVersion: number;
+  refreshedFromVersion?: number;
+  refreshedFromAccessHash?: string;
   enabled: boolean;
   credential: PoolOAuthCredential;
 };

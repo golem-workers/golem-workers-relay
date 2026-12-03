@@ -1,3 +1,4 @@
+import { prepareCronMigration, resumeLegacyCronMigration } from "./cronMigrationRuntime.js";
 import { isAuthorizationReadbackOnly } from "./authorizationReconcileContext.js";
 import { readSubscriptionConfigRuntimeState } from "./subscriptionPoolRuntime.js";
 import { AgentControlError } from "./errors.js";
@@ -337,7 +338,15 @@ export async function executeAgentControl(input: Parameters<typeof executeAgentC
     if (state && ["model.set", "modelAssignment.set"].includes(action.kind)) {
       throw new AgentControlError("MODEL_FENCE_REQUIRED", "Legacy configuration mutations cannot bypass an established model fence");
     }
+    const request=(m:string,p:Record<string,unknown>)=>input.gateway.request(m,p);
+    if(action.kind==="codex.auth.clear" && action.cronCapture){
+      if(!selection)throw new AgentControlError("CRON_TRANSITION_AUTHORITY_REQUIRED","Managed backend authority required");
+      await prepareCronMigration(input.configPath,action.cronCapture,request);
+    }
+    const finishLegacy=action.kind==="codex.auth.sync" && action.cronResume
+      ? await (async()=>{if(!selection)throw new AgentControlError("CRON_TRANSITION_AUTHORITY_REQUIRED","Managed backend authority required");return resumeLegacyCronMigration(input.configPath,action.cronResume!,action.bundle.profileId,request)})() : undefined;
     const result = await (selection ? withAuthorizedModelSelection(() => executeAgentControlUnfenced(input)) : executeAgentControlUnfenced(input));
+    await finishLegacy?.();
     // Retain monotonic authority even for an up-to-date credential no-op. This
     // fences delayed older account changes; it does not normalize OpenClaw config.
     if (authorizationOnly && !readOnlyPolicy) await withOwnerFenceLock(input.configPath, () => commitManagedRuntimePolicy(input.configPath));
@@ -412,9 +421,11 @@ async function executeAgentControlUnfenced(input: {
               : input.action.kind === "codex.auth.pool.sync"
                 ? await syncSubscriptionPool({
                     configPath: input.configPath, revision: input.action.revision,
+                    ...(input.action.cronTransition ? {prepareCronMigration: ((transition)=>()=>prepareCronMigration(input.configPath,transition,(method,params)=>input.gateway.request(method,params),isAuthorizationReadbackOnly()))(input.action.cronTransition)} : {}),
                     ...(isAuthorizationReadbackOnly() ? { reconcileOnly: true } : {}),
                     members: input.action.members.map(member => ({
                       accountId: member.accountId, credentialVersion: member.credentialVersion, enabled: member.enabled,
+                      ...(member.refreshedFromVersion !== undefined ? { refreshedFromVersion: member.refreshedFromVersion, refreshedFromAccessHash: member.refreshedFromAccessHash } : {}),
                       credential: { type: "oauth" as const, provider: "openai" as const, access: member.bundle.accessToken, refresh: member.bundle.refreshToken, expires: member.bundle.expiresAtMs, ...(member.bundle.email ? { email: member.bundle.email } : {}), ...(member.bundle.accountId ? { accountId: member.bundle.accountId } : {}), ...(member.bundle.chatgptPlanType ? { chatgptPlanType: member.bundle.chatgptPlanType } : {}) },
                     })),
                     refreshRuntimeAuth: () => refreshSubscriptionPoolAuth(input.gateway),
@@ -643,6 +654,7 @@ async function readConfig(configPath: string, gateway: GatewayLike, includeRunti
     ownerFenceVersion: 1,
     authorizationConfigVersion: 1,
     subscriptionPoolVersion: 1,
+    cronAccountTransitionVersion: 1,
     subscriptionBootstrapVersion: 1,
     subscriptionBootstrapHarnessVersion: 1,
     ...(exitCapability ? { subscriptionPoolExitVersion: 1 as const } : {}),

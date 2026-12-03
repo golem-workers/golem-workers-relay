@@ -39,6 +39,29 @@ function inspect(root: string, agent = false) {
 }
 
 describe.skipIf(!sdk)("installed OpenClaw public auth SDK (synthetic credentials only)", () => {
+  it("retains a real previously captured grant across backend refresh but not reconnect", async()=>{
+    const f=await fixture(), cfg={ agents: { ownership:"explicit", defaults:{systemAgent:{agentId:"main"}},entries:{main:{}} } };
+    await fs.writeFile(f.configPath,JSON.stringify(cfg));
+    const {prepareSubscriptionPool}=await import("./openAiSubscriptionPool.js");
+    const {createHash}=await import("node:crypto");
+    const member={accountId:"fixture",credentialVersion:1,enabled:true,credential:{...credential,type:"oauth" as const,provider:"openai" as const,accountId:"A"}};
+    const initial=prepareSubscriptionPool(null,1,[member]);
+    await writeRuntimeAuthPool({...f,state:initial,members:[member]});
+    const capture=async()=>{const {stdout}=await promisify(execFile)(process.execPath,["--input-type=module","-e",`
+      const {t:capture}=await import(new URL("../authorization-DHoFdkD3.mjs",process.argv[1]));
+      const grant=await capture({profileId:"openai:golem-fixture",cfg:JSON.parse(process.argv[2]),agentDir:process.env.OPENCLAW_AGENT_DIR,assertCurrent(){}});
+      console.log(grant.authorizationId);grant.dispose();`,pathToFileURL(sdk!).href,JSON.stringify(cfg)],{env:{...process.env,OPENCLAW_STATE_DIR:f.root,OPENCLAW_CONFIG_PATH:f.configPath,OPENCLAW_AGENT_DIR:path.join(f.root,"agents/main/agent")}});
+      return stdout.trim();
+    };
+    const grant=await capture();expect(grant).toMatch(/^[a-f0-9]{64}$/);
+    const refreshed={...member,credentialVersion:2,refreshedFromVersion:1,refreshedFromAccessHash:createHash("sha256").update(credential.access).digest("hex"),credential:{...member.credential,access:"synthetic-fresh"}};
+    const updated=prepareSubscriptionPool(initial,1,[refreshed]);
+    await writeRuntimeAuthPool({...f,state:updated,members:[refreshed]});
+    expect(await capture()).toBe(grant);
+    const login={...member,credentialVersion:3,credential:{...member.credential,access:"synthetic-new-login"}};
+    await writeRuntimeAuthPool({...f,state:prepareSubscriptionPool(updated,1,[login]),members:[login]});
+    expect(await capture()).not.toBe(grant);
+  },60000);
   it.each(["main", "child"])("refuses unrelated agent-local OAuth in %s before changing shared credentials", async agentId => {
     const input = await fixture();
     await fs.writeFile(input.configPath, JSON.stringify({ agents: { ownership: "explicit", defaults: { systemAgent: { agentId: "main" } }, entries: { main: {}, child: {} } } }));
