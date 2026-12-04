@@ -197,3 +197,25 @@ it("bounds verification contention without stealing custody or starting inferenc
   expect(await fs.readFile(f.configPath, "utf8")).toBe(f.text);
   expect(writer).not.toHaveBeenCalled();
 }, 40000);
+
+it("admits model selection preflight over HTTP after a short config lock, using the post-lock revision", async () => {
+  const { startPushServer } = await import("../push/pushServer.js");
+  const f = await fixture(); const holder = await hold(f.configPath);
+  const server = startPushServer({ port: 0, path: "/relay/messages", relayToken: "fixture-token",
+    onMessage: () => Promise.resolve(), onAgentControl: () => executeAgentControl({
+      configPath: f.configPath, action: { kind: "managedRuntime.preflight" },
+      gateway: { request: () => Promise.reject(Error("unexpected RPC")) },
+    }) });
+  try {
+    if (!server.listening) await new Promise<void>(r => server.once("listening", r));
+    const addr = server.address(); if (!addr || typeof addr === "string") throw Error("missing port");
+    const response = fetch(`http://127.0.0.1:${addr.port}/relay/messages`, { method: "POST",
+      headers: { authorization: "Bearer fixture-token", "content-type": "application/json" },
+      body: JSON.stringify({ messageId: "preflight-race", input: { kind: "agent_control", action: { kind: "managedRuntime.preflight" } } }) });
+    await new Promise(r => setTimeout(r, 350));
+    const finalText = '{"agents":{"defaults":{}}}';
+    await fs.writeFile(f.configPath, finalText); holder.stdin.end();
+    const res = await response; const body = await res.json();
+    expect({status: res.status, body}).toMatchObject({status: 200, body: {result: {kind: "managedRuntime.preflight", configRevision: configRevision(finalText)}}});
+  } finally { holder.stdin.end(); await new Promise<void>(r => { server.closeAllConnections(); server.close(() => r()); }); }
+});
