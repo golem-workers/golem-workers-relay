@@ -143,7 +143,7 @@ export async function executeAgentControl(input: Parameters<typeof executeAgentC
   // maintenance. Admit that probe only after the same bounded kernel custody;
   // config CAS and selected-model/runtime checks still run under the lock.
   const subscriptionBootstrap = input.action.kind === "model.set" && input.action.subscriptionBootstrap === true;
-  const ingressWaitSeconds = input.action.kind === "codex.auth.pool.sync" || input.action.kind === "model.verify" || subscriptionBootstrap ? 30 : 0;
+  const ingressWaitSeconds = input.action.kind === "codex.auth.pool.sync" || input.action.kind === "model.verify" || subscriptionBootstrap ? 30 : input.action.kind === "managedRuntime.preflight" ? 10 : 0;
   const withIngressLock = (operation: () => Promise<AgentControlResult>) => diagnosticOnly ? operation() : withModelFenceLock(input.configPath, () => input.action.runtimeInstallActionId ? withOwnerFenceLock(input.configPath, async () => { await assertRuntimeActionNotCancelled(input.action.runtimeInstallActionId!); return operation(); }) : operation(), ingressWaitSeconds);
   const authorizationOnly = ["codex.auth.pool.exit", "codex.auth.pool.sync", "codex.auth.import", "codex.auth.sync", "codex.auth.set", "codex.auth.clear", "codex.login.start", "codex.login.status"].includes(input.action.kind);
   const withConfigScope = async (operation: () => Promise<AgentControlResult>) => {
