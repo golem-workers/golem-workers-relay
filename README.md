@@ -974,3 +974,20 @@ fail `policy:check`. Only backend distribution may update this pin. Add models i
 the canonical JSON, regenerate/sync, and ship matching backend/Relay artifacts.
 Catalog updates are not hot-reloaded and do not prove per-account entitlement;
 authentication, endpoint, purpose and owner fences are still checked at apply.
+
+### Isolated inbox turns (staged)
+The authenticated relay push route accepts a distinct `inbox` task: submit text or read
+a receipt by stable message ID. It never forwards an external turn to owner chat.send.
+Each turn uses the agent VM's preloaded, operator-reviewed OpenClaw Docker image
+(`GOLEM_INBOX_IMAGE_ID=sha256:...` from docker image inspect; no registry pulls at request time),
+a fresh empty workspace, disabled tools and no owner credentials, state, host tools or ports.
+The container has no external network or real credentials. Only one ephemeral Unix socket
+is mounted, exposing a fixed chat-completions operation through the existing metered relay
+OpenRouter proxy. Configure `GOLEM_INBOX_MODEL` to an approved provider/model for this agent.
+Do not enable on an unfunded or incompatible model configuration. No automatic fallback.
+The primary
+agent and legacy chat paths are unchanged. After uncertain dispatch, query the receipt;
+a missing answer is not an instruction to retry. Keep /var/lib/golem-inbox/receipts on
+persistent disk; retire it only with the agent. Do not enable this on customer agents to test.
+
+Test the pinned image on a dedicated Docker host: after building, set `GOLEM_INBOX_IMAGE_ID` and run `node scripts/check-isolated-inbox.mjs`. It runs the real isolated CLI against a synthetic model and must produce exactly one correlated marker. This does not test Telegram, billing, or a customer VM.

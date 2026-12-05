@@ -1,3 +1,4 @@
+import {inboxRequest,inboxReceipt} from "../inbox/receipt.js";
 import { AgentControlError } from "../agentControl/errors.js";
 import { SubscriptionPoolError } from "../agentControl/openAiSubscriptionPool.js";
 import { RuntimeAuthWriterError } from "../agentControl/runtimeAuthWriter.js";
@@ -239,6 +240,12 @@ export function startPushServer(input: {
     try {
       const raw = await readBody(req);
       const parsedJson = raw.trim() ? (JSON.parse(raw) as unknown) : null;
+      if ((parsedJson as { input?: { kind?: unknown } } | null)?.input?.kind === "inbox") {
+        const inbox = inboxRequest.safeParse(parsedJson);
+        if (!inbox.success) {sendJson(res,400,{code:"INVALID_INBOX_TASK"});return;}
+        const result = await inboxReceipt(inbox.data);
+        sendJson(res,200,{accepted:true,result}); return;
+      }
       const parsed = inboundPushMessageSchema.safeParse(parsedJson);
       if (!parsed.success) {
         logger.warn(
