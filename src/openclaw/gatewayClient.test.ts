@@ -55,7 +55,7 @@ describe("GatewayClient", () => {
     const {wss,port} = startServer(ws => {
       ws.send(JSON.stringify({type:"event",event:"connect.challenge",payload:{nonce:"n",ts:1}}));
       ws.on("message", data => {
-        const {id,method}=JSON.parse(rawDataToString(data));
+        const {id,method}=JSON.parse(rawDataToString(data)) as {id:string;method:string};
         const send=(payload:unknown)=>ws.send(JSON.stringify({type:"res",id,ok:true,payload}));
         if(method==="connect") send({type:"hello-ok",protocol:3,policy:{tickIntervalMs:5000}});
         if(method==="agent") { submissions++; send({status:"accepted"});send({status:"ok", result:"final"}); }
