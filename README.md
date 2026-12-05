@@ -983,7 +983,7 @@ Each turn uses the agent VM's preloaded, operator-reviewed OpenClaw Docker image
 a fresh empty workspace, disabled tools and no owner credentials, state, host tools or ports.
 The container has no external network or real credentials. Only one ephemeral Unix socket
 is mounted, exposing a fixed chat-completions operation through the existing metered relay
-OpenRouter proxy. Configure `GOLEM_INBOX_MODEL` to an approved provider/model for this agent.
+OpenRouter proxy. Configure `GOLEM_INBOX_MODEL` to the exact approved upstream slug for this agent (e.g. `openrouter/free`, not `free`). The bridge adds the transport provider prefix; the local proxy removes it before billing.
 Do not enable on an unfunded or incompatible model configuration. No automatic fallback.
 The primary
 agent and legacy chat paths are unchanged. After uncertain dispatch, query the receipt;

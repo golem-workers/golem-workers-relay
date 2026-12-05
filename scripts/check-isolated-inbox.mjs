@@ -16,7 +16,7 @@ const model = async (url, request) => {
     "http://127.0.0.1:18080/provider-proxy/openrouter/api/v1/chat/completions",
   );
   const body = JSON.parse(request.body);
-  assert.equal(body.model, "fixture/chat");
+  assert.equal(body.model, "openrouter/fixture/chat");
   assert.equal(body.tools, undefined);
   assert.ok(JSON.stringify(body.messages).includes(marker));
   calls++;

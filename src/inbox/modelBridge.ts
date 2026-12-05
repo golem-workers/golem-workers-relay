@@ -52,7 +52,9 @@ export async function withInboxModelBridge<T>(
           redirect: "error",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            model,
+            // The local provider proxy strips one transport prefix before metering.
+            // Preserve the full upstream slug, including OpenRouter-owned slugs.
+            model: "openrouter/" + model,
             messages: raw.messages,
             stream: false,
             max_tokens: 2048,

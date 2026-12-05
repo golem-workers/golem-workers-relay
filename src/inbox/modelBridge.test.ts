@@ -2,7 +2,7 @@ import http from "node:http";
 import { expect, it } from "vitest";
 import { withInboxModelBridge } from "./modelBridge.js";
 
-const model = "example/test";
+const model = "openrouter/free";
 function ask(socketPath: string, body: unknown, path = "/v1/chat/completions") {
   return new Promise<{ status?: number; body: string }>((ok, fail) => {
     const req = http.request({ socketPath, path, method: "POST" }, (res) => {
@@ -26,7 +26,7 @@ it("pins the model, exposes no tools or arbitrary target, budgets one call, and 
     );
     if (typeof req?.body !== "string") throw Error("expected JSON request");
     expect(JSON.parse(req.body)).toEqual({
-      model,
+      model: "openrouter/openrouter/free",
       messages: [],
       stream: false,
       max_tokens: 2048,
