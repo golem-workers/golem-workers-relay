@@ -47,10 +47,16 @@ describe.skipIf(!sdk)("installed OpenClaw public auth SDK (synthetic credentials
     const member={accountId:"fixture",credentialVersion:1,enabled:true,credential:{...credential,type:"oauth" as const,provider:"openai" as const,accountId:"A"}};
     const initial=prepareSubscriptionPool(null,1,[member]);
     await writeRuntimeAuthPool({...f,state:initial,members:[member]});
+    // Published builds hash private chunk names differently. The named MCP adapter
+    // re-exports the real capture function; do not mock it, skip it or scan other installs.
+    const dist = path.resolve(path.dirname(sdk!), "..");
+    const adapters = (await fs.readdir(dist)).filter(name => /^mcp-auth-profile-authorization-[a-zA-Z0-9_-]+\.mjs$/.test(name));
+    expect(adapters).toHaveLength(1);
+    const adapterUrl = pathToFileURL(path.join(dist, adapters[0])).href;
     const capture=async()=>{const {stdout}=await promisify(execFile)(process.execPath,["--input-type=module","-e",`
-      const {t:capture}=await import(new URL("../authorization-DHoFdkD3.mjs",process.argv[1]));
+      const {captureMcpAuthProfileAuthorization:capture}=await import(process.argv[1]);
       const grant=await capture({profileId:"openai:golem-fixture",cfg:JSON.parse(process.argv[2]),agentDir:process.env.OPENCLAW_AGENT_DIR,assertCurrent(){}});
-      console.log(grant.authorizationId);grant.dispose();`,pathToFileURL(sdk!).href,JSON.stringify(cfg)],{env:{...process.env,OPENCLAW_STATE_DIR:f.root,OPENCLAW_CONFIG_PATH:f.configPath,OPENCLAW_AGENT_DIR:path.join(f.root,"agents/main/agent")}});
+      console.log(grant.authorizationId);grant.dispose();`,adapterUrl,JSON.stringify(cfg)],{env:{...process.env,OPENCLAW_STATE_DIR:f.root,OPENCLAW_CONFIG_PATH:f.configPath,OPENCLAW_AGENT_DIR:path.join(f.root,"agents/main/agent")}});
       return stdout.trim();
     };
     const grant=await capture();expect(grant).toMatch(/^[a-f0-9]{64}$/);
