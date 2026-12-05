@@ -92,6 +92,7 @@ export function startPushServer(input: {
   port: number;
   path: string;
   relayToken: string;
+  runInbox?: (text:string,messageId:string)=>Promise<string>;
   rateLimitPerSecond?: number;
   maxConcurrentRequests?: number;
   healthPath?: string;
@@ -243,7 +244,7 @@ export function startPushServer(input: {
       if ((parsedJson as { input?: { kind?: unknown } } | null)?.input?.kind === "inbox") {
         const inbox = inboxRequest.safeParse(parsedJson);
         if (!inbox.success) {sendJson(res,400,{code:"INVALID_INBOX_TASK"});return;}
-        const result = await inboxReceipt(inbox.data);
+        const result = await inboxReceipt(inbox.data, undefined, input.runInbox);
         sendJson(res,200,{accepted:true,result}); return;
       }
       const parsed = inboundPushMessageSchema.safeParse(parsedJson);

@@ -49,6 +49,26 @@ describe("GatewayClient", () => {
     await new Promise<void>((r) => wss.close(() => r()));
   });
 
+  it("waits for the final response after agent acceptance without resubmitting", async () => {
+    vi.stubEnv("OPENCLAW_STATE_DIR", `/tmp/gw-relay-test-${Date.now()}-inbox`);
+    let submissions = 0;
+    const {wss,port} = startServer(ws => {
+      ws.send(JSON.stringify({type:"event",event:"connect.challenge",payload:{nonce:"n",ts:1}}));
+      ws.on("message", data => {
+        const {id,method}=JSON.parse(rawDataToString(data));
+        const send=(payload:unknown)=>ws.send(JSON.stringify({type:"res",id,ok:true,payload}));
+        if(method==="connect") send({type:"hello-ok",protocol:3,policy:{tickIntervalMs:5000}});
+        if(method==="agent") { submissions++; send({status:"accepted"});send({status:"ok", result:"final"}); }
+      });
+    });
+    const client = new GatewayClient({url:`ws://127.0.0.1:${port}`,token:"t"});
+    try {
+      await client.start();
+      expect(await client.request("agent",{},{waitForFinal:true})).toEqual({status:"ok",result:"final"});
+      expect(submissions).toBe(1);
+    } finally {client.stop();await new Promise<void>(r=>wss.close(()=>r()));}
+  });
+
   it("accepts hello-ok auth without deviceToken", async () => {
     const tmp = `/tmp/gw-relay-test-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     vi.stubEnv("OPENCLAW_STATE_DIR", tmp);

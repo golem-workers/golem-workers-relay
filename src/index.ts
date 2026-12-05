@@ -14,6 +14,7 @@ import {
 } from "./openclaw/openclawConfig.js";
 import { BackendClient } from "./backend/backendClient.js";
 import { type InboundPushMessage } from "./backend/types.js";
+import { sessionRunner } from "./inbox/run.js";
 import { GatewayClient } from "./openclaw/gatewayClient.js";
 import { ChatRunner } from "./openclaw/chatRunner.js";
 import { transcribeAudioWithOpenAi } from "./openclaw/openaiTranscription.js";
@@ -573,6 +574,7 @@ async function main(): Promise<void> {
   };
 
   const server = startPushServer({
+    runInbox: sessionRunner({url:openclaw.gateway.wsUrl, ...openclaw.gateway.auth}, process.env.GOLEM_INBOX_SESSION_KEY),
     port: cfg.pushPort,
     path: cfg.pushPath,
     relayToken: cfg.relayToken,

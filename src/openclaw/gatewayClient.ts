@@ -18,6 +18,7 @@ import {
 } from "./deviceIdentity.js";
 
 type Pending = {
+  waitForFinal?: boolean;
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timeout: NodeJS.Timeout;
@@ -67,6 +68,7 @@ export type GatewaySessionsUsageParams = {
 };
 
 type GatewayRequestOptions = {
+  waitForFinal?: boolean;
   timeoutMs?: number;
 };
 
@@ -294,7 +296,7 @@ export class GatewayClient {
         reject(new Error(`Gateway request timed out: ${method}`));
       }, timeoutMs);
 
-      this.pending.set(id, { resolve, reject, timeout, method });
+      this.pending.set(id, { resolve, reject, timeout, method, waitForFinal: options?.waitForFinal });
       try {
         this.ws?.send(text);
       } catch (err) {
@@ -514,6 +516,7 @@ export class GatewayClient {
     if (frame.type === "res") {
       const pending = this.pending.get(frame.id);
       if (!pending) return;
+      if (pending.waitForFinal && frame.ok && (frame.payload as {status?:unknown} | null)?.status === "accepted") return;
       clearTimeout(pending.timeout);
       this.pending.delete(frame.id);
       if (frame.ok) {

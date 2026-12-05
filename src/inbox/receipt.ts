@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { runInbox, inboxImage } from "./run.js";
+
 export const inboxRequest = z
   .object({
     messageId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),
@@ -15,6 +15,7 @@ export const inboxRequest = z
         .object({
           kind: z.literal("inbox"),
           mode: z.literal("submit"),
+          execution: z.literal("agent-session-v1"),
           text: z
             .string()
             .min(1)
@@ -28,7 +29,7 @@ type Req = z.infer<typeof inboxRequest>;
 export async function inboxReceipt(
   req: Req,
   dir = "/var/lib/golem-inbox/receipts",
-  run: (t: string) => Promise<string> = runInbox,
+  run?: (t: string, id: string) => Promise<string>,
 ) {
   const { messageId, input } = req;
   const key = createHash("sha256").update(messageId).digest("hex");
@@ -48,7 +49,7 @@ export async function inboxReceipt(
     }
   };
   if (input.mode === "status") return read();
-  if (run === runInbox) inboxImage();
+  if (!run) throw Error("INBOX_RUNTIME_UNAVAILABLE");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   // A durable exclusive marker precedes *any* model turn. Never replay a partial run.
   const digest = createHash("sha256").update(input.text).digest("hex");
@@ -73,7 +74,7 @@ export async function inboxReceipt(
     return read();
   }
   try {
-    const answer = await run(input.text);
+    const answer = await run(input.text, messageId);
     const result = { messageId, state: "answered" as const, answer };
     const h = await open(file + ".tmp", "wx", 0o600);
     try {
