@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxReceipt, inboxRequest } from "./receipt.js";
-it("runs one isolated turn, reconciles by ID and never replays uncertainty", async () => {
+it("runs one admitted turn, reconciles by ID and never replays uncertainty", async () => {
   const dir = await mkdtemp(join(tmpdir(), "inbox-"));
   let calls = 0;
   const run = async (t: string) => {
@@ -16,7 +16,12 @@ it("runs one isolated turn, reconciles by ID and never replays uncertainty", asy
     inboxReceipt(
       inboxRequest.parse({
         messageId: id,
-        input: { kind: "inbox", mode: "submit", text: t },
+        input: {
+          kind: "inbox",
+          mode: "submit",
+          execution: "agent-session-v1",
+          text: t,
+        },
       }),
       dir,
       run,
@@ -47,6 +52,7 @@ it("runs one isolated turn, reconciles by ID and never replays uncertainty", asy
         input: {
           kind: "inbox",
           mode: "submit",
+          execution: "agent-session-v1",
           text: "hello",
           sessionKey: "main",
         },

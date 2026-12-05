@@ -975,19 +975,21 @@ the canonical JSON, regenerate/sync, and ship matching backend/Relay artifacts.
 Catalog updates are not hot-reloaded and do not prove per-account entitlement;
 authentication, endpoint, purpose and owner fences are still checked at apply.
 
-### Isolated inbox turns (staged)
-The authenticated relay push route accepts a distinct `inbox` task: submit text or read
-a receipt by stable message ID. It never forwards an external turn to owner chat.send.
-Each turn uses the agent VM's preloaded, operator-reviewed OpenClaw Docker image
-(`GOLEM_INBOX_IMAGE_ID=sha256:...` from docker image inspect; no registry pulls at request time),
-a fresh empty workspace, disabled tools and no owner credentials, state, host tools or ports.
-The container has no external network or real credentials. Only one ephemeral Unix socket
-is mounted, exposing a fixed chat-completions operation through the existing metered relay
-OpenRouter proxy. Configure `GOLEM_INBOX_MODEL` to the exact approved upstream slug for this agent (e.g. `openrouter/free`, not `free`). The bridge adds the transport provider prefix; the local proxy removes it before billing.
-Do not enable on an unfunded or incompatible model configuration. No automatic fallback.
-The primary
-agent and legacy chat paths are unchanged. After uncertain dispatch, query the receipt;
-a missing answer is not an instruction to retry. Keep /var/lib/golem-inbox/receipts on
-persistent disk; retire it only with the agent. Do not enable this on customer agents to test.
+### Agent inbox working-session turns (staged)
+Only opt in on a designated agent with managed Telegram and a compatible backend.
+Pin its full working session in `GOLEM_INBOX_SESSION_KEY` (for example
+`agent:main:main` when that is the intended session). External callers cannot
+select it. An admitted request uses the configured agent's model, history,
+workspace and normal tool policy. Treat exact commands and Telegram approvals
+as permission to run that work and return its answer to the key holder.
+Only the reduced operator.write gateway connection is used, never a gateway
+admin connection. No direct channel delivery: the backend posts the bound Telegram receipt.
+A durable exclusive marker precedes the RPC. Read by message ID after an
+uncertain result; never replay or infer answers from chat history. Keep
+/var/lib/golem-inbox/receipts on persistent disk. Older, unversioned submissions
+are rejected rather than promoted into the working session.
 
-Test the pinned image on a dedicated Docker host: after building, set `GOLEM_INBOX_IMAGE_ID` and run `node scripts/check-isolated-inbox.mjs`. It runs the real isolated CLI against a synthetic model and must produce exactly one correlated marker. This does not test Telegram, billing, or a customer VM.
+Offline acceptance (no cloud spend): build, then
+`node scripts/check-working-inbox.mjs /absolute/test-install/openclaw/openclaw.mjs`.
+Uses only a temporary home, loopback gateway, synthetic report, real read tool and
+deterministic local model. It does not exercise a provider restore or Telegram.
