@@ -1,4 +1,3 @@
-import { prepareCronMigration, resumeLegacyCronMigration } from "./cronMigrationRuntime.js";
 import { isAuthorizationReadbackOnly } from "./authorizationReconcileContext.js";
 import { readSubscriptionConfigRuntimeState } from "./subscriptionPoolRuntime.js";
 import { AgentControlError } from "./errors.js";
@@ -121,6 +120,12 @@ async function deleteModelVerificationSession(sessionKey: string, remove: () => 
 }
 
 export async function executeAgentControl(input: Parameters<typeof executeAgentControlUnfenced>[0] & { policyAuthority?: "backend" }): Promise<AgentControlResult> {
+  const legacy = input.action;
+  if ((legacy.kind === "codex.auth.clear" && legacy.cronCapture) ||
+      (legacy.kind === "codex.auth.sync" && legacy.cronResume) ||
+      (legacy.kind === "codex.auth.pool.sync" && legacy.cronTransition)) {
+    throw new AgentControlError("CRON_TRANSITION_UNSUPPORTED", "Cron migration is disabled; reconcile the pending migration before retrying without a transition");
+  }
   if (input.action.kind === "model.set" && input.action.subscriptionBootstrap && (input.policyAuthority !== "backend" || !input.action.fence || !input.action.model.startsWith("codex/") || input.action.fallbacks.length)) throw new AgentControlError("SUBSCRIPTION_BOOTSTRAP_AUTHORITY_REQUIRED", "Subscription bootstrap requires explicit fenced backend model intent without fallback");
   if (input.action.managedRuntimePolicy && input.policyAuthority !== "backend") throw new AgentControlError("MANAGED_RUNTIME_POLICY_AUTHORITY_REQUIRED", "Only authenticated backend ingress may change managed harness authority");
   if (input.action.managedRuntimePolicy && !input.action.managedRuntimePolicyDigest) throw new AgentControlError("MANAGED_RUNTIME_POLICY_VERSION_MISMATCH", "Backend policy digest is required");
@@ -338,15 +343,7 @@ export async function executeAgentControl(input: Parameters<typeof executeAgentC
     if (state && ["model.set", "modelAssignment.set"].includes(action.kind)) {
       throw new AgentControlError("MODEL_FENCE_REQUIRED", "Legacy configuration mutations cannot bypass an established model fence");
     }
-    const request=(m:string,p:Record<string,unknown>)=>input.gateway.request(m,p);
-    if(action.kind==="codex.auth.clear" && action.cronCapture){
-      if(!selection)throw new AgentControlError("CRON_TRANSITION_AUTHORITY_REQUIRED","Managed backend authority required");
-      await prepareCronMigration(input.configPath,action.cronCapture,request);
-    }
-    const finishLegacy=action.kind==="codex.auth.sync" && action.cronResume
-      ? await (async()=>{if(!selection)throw new AgentControlError("CRON_TRANSITION_AUTHORITY_REQUIRED","Managed backend authority required");return resumeLegacyCronMigration(input.configPath,action.cronResume!,action.bundle.profileId,request)})() : undefined;
     const result = await (selection ? withAuthorizedModelSelection(() => executeAgentControlUnfenced(input)) : executeAgentControlUnfenced(input));
-    await finishLegacy?.();
     // Retain monotonic authority even for an up-to-date credential no-op. This
     // fences delayed older account changes; it does not normalize OpenClaw config.
     if (authorizationOnly && !readOnlyPolicy) await withOwnerFenceLock(input.configPath, () => commitManagedRuntimePolicy(input.configPath));
@@ -421,7 +418,6 @@ async function executeAgentControlUnfenced(input: {
               : input.action.kind === "codex.auth.pool.sync"
                 ? await syncSubscriptionPool({
                     configPath: input.configPath, revision: input.action.revision,
-                    ...(input.action.cronTransition ? {prepareCronMigration: ((transition)=>()=>prepareCronMigration(input.configPath,transition,(method,params)=>input.gateway.request(method,params),isAuthorizationReadbackOnly()))(input.action.cronTransition)} : {}),
                     ...(isAuthorizationReadbackOnly() ? { reconcileOnly: true } : {}),
                     members: input.action.members.map(member => ({
                       accountId: member.accountId, credentialVersion: member.credentialVersion, enabled: member.enabled,
@@ -654,7 +650,6 @@ async function readConfig(configPath: string, gateway: GatewayLike, includeRunti
     ownerFenceVersion: 1,
     authorizationConfigVersion: 1,
     subscriptionPoolVersion: 1,
-    cronAccountTransitionVersion: 1,
     subscriptionBootstrapVersion: 1,
     subscriptionBootstrapHarnessVersion: 1,
     ...(exitCapability ? { subscriptionPoolExitVersion: 1 as const } : {}),
