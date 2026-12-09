@@ -187,6 +187,7 @@ function buildOpenclawEntry(value: unknown, observedAt: Date): CronInventoryEntr
     description: readRedactedString(job.description, 2_000),
     enabled: job.enabled === true,
     deleteAfterRun: job.deleteAfterRun === true,
+    ...(typeof job.configRevision === "string" && /^sha256:[A-Za-z0-9_-]{43}$/.test(job.configRevision) ? {configRevision: job.configRevision}: {}),
     agentId: null,
     sessionKey: null,
     createdAtMs: readNonnegativeInteger(job.createdAtMs) ?? 0,
@@ -302,7 +303,11 @@ function sanitizeFailureAlert(value: unknown) {
 
 function sanitizeRuntime(value: unknown) {
   const state = asRecord(value);
+  const marker = asRecord(state.autoDisabled);
+  const atMs = readNonnegativeInteger(marker.atMs);
   return {
+    ...(marker.reason === "account-unavailable" && atMs !== null
+      ? { autoDisabled: { reason: "account-unavailable" as const, atMs } } : {}),
     nextRunAtMs: readNonnegativeInteger(state.nextRunAtMs),
     runningAtMs: readNonnegativeInteger(state.runningAtMs),
     lastRunAtMs: readNonnegativeInteger(state.lastRunAtMs),

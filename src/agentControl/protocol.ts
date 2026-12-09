@@ -219,6 +219,13 @@ export const agentControlActionSchema = z.discriminatedUnion("kind", [
     reason: z.string().min(1).optional(),
   }),
   z.object({
+    kind: z.literal("cron.account.restore"), jobId: z.string().min(1).max(500),
+    expectedRevision: z.string().regex(/^sha256:[A-Za-z0-9_-]{43}$/),
+    disabledAtMs: z.number().int().positive(), createdAtMs: z.number().int().positive(),
+    poolRevision: z.number().int().positive(), accountId: z.string().min(1).max(200),
+    credentialVersion: z.number().int().positive(),
+  }),
+  z.object({
     kind: z.literal("cron.inventory.refresh"),
     requestId: z.string().min(1).max(200),
   }),
@@ -474,6 +481,9 @@ export const agentControlResultSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("chat.abortTask"),
     aborted: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal("cron.account.restore"), status: z.enum(["restored","unchanged"]),
   }),
   z.object({
     kind: z.literal("cron.inventory.refresh"),

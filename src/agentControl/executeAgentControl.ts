@@ -1,3 +1,4 @@
+import { restoreRetiredCron } from "./restoreRetiredCron.js";
 import { prepareCronMigration, resumeLegacyCronMigration } from "./cronMigrationRuntime.js";
 import { isAuthorizationReadbackOnly } from "./authorizationReconcileContext.js";
 import { readSubscriptionConfigRuntimeState } from "./subscriptionPoolRuntime.js";
@@ -121,6 +122,7 @@ async function deleteModelVerificationSession(sessionKey: string, remove: () => 
 }
 
 export async function executeAgentControl(input: Parameters<typeof executeAgentControlUnfenced>[0] & { policyAuthority?: "backend" }): Promise<AgentControlResult> {
+  if (input.action.kind === "cron.account.restore" && input.policyAuthority !== "backend") throw new AgentControlError("CRON_RESTORE_AUTHORITY_REQUIRED","Only authenticated backend ingress may repair a cron binding");
   if (input.action.kind === "model.set" && input.action.subscriptionBootstrap && (input.policyAuthority !== "backend" || !input.action.fence || !input.action.model.startsWith("codex/") || input.action.fallbacks.length)) throw new AgentControlError("SUBSCRIPTION_BOOTSTRAP_AUTHORITY_REQUIRED", "Subscription bootstrap requires explicit fenced backend model intent without fallback");
   if (input.action.managedRuntimePolicy && input.policyAuthority !== "backend") throw new AgentControlError("MANAGED_RUNTIME_POLICY_AUTHORITY_REQUIRED", "Only authenticated backend ingress may change managed harness authority");
   if (input.action.managedRuntimePolicy && !input.action.managedRuntimePolicyDigest) throw new AgentControlError("MANAGED_RUNTIME_POLICY_VERSION_MISMATCH", "Backend policy digest is required");
@@ -487,6 +489,8 @@ async function executeAgentControlUnfenced(input: {
                         "chat.abortTask must be handled by relay ingress"
                       );
                     })()
+                : input.action.kind === "cron.account.restore"
+                  ? await restoreRetiredCron(input.action, input.configPath, input.gateway)
                 : input.action.kind === "cron.inventory.refresh"
                   ? (() => {
                       throw new AgentControlError(
