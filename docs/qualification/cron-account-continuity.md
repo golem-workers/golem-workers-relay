@@ -1,3 +1,5 @@
+> Historical qualification of the removed #134 implementation. Do not use this as a current rollout procedure. Stop backend transition production first; inventory pending migrations and reconcile explicitly. New Relay rejects capture/resume/transition payloads before mutation, preserves journals and never acknowledges migration or replays jobs. Then canary a normal managed refresh before rollout.
+
 # Dev acceptance: explicit pool account replacement (2026-12-03 UTC)
 
 Disposable agent created via Dev API; candidate backend served revision 198212a1;
