@@ -1,3 +1,4 @@
+import { restoreRetiredCron } from "./restoreRetiredCron.js";
 import { isAuthorizationReadbackOnly } from "./authorizationReconcileContext.js";
 import { readSubscriptionConfigRuntimeState } from "./subscriptionPoolRuntime.js";
 import { AgentControlError } from "./errors.js";
@@ -120,6 +121,7 @@ async function deleteModelVerificationSession(sessionKey: string, remove: () => 
 }
 
 export async function executeAgentControl(input: Parameters<typeof executeAgentControlUnfenced>[0] & { policyAuthority?: "backend" }): Promise<AgentControlResult> {
+  if (input.action.kind === "cron.account.restore" && input.policyAuthority !== "backend") throw new AgentControlError("CRON_RESTORE_AUTHORITY_REQUIRED","Only authenticated backend ingress may repair a cron binding");
   const legacy = input.action;
   if ((legacy.kind === "codex.auth.clear" && legacy.cronCapture) ||
       (legacy.kind === "codex.auth.sync" && legacy.cronResume) ||
@@ -483,6 +485,8 @@ async function executeAgentControlUnfenced(input: {
                         "chat.abortTask must be handled by relay ingress"
                       );
                     })()
+                : input.action.kind === "cron.account.restore"
+                  ? await restoreRetiredCron(input.action, input.configPath, input.gateway)
                 : input.action.kind === "cron.inventory.refresh"
                   ? (() => {
                       throw new AgentControlError(

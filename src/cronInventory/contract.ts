@@ -74,6 +74,7 @@ const safeOpenclawRuntimeSchema = z
     runningAtMs: nullableTimestamp,
     lastRunAtMs: nullableTimestamp,
     lastRunStatus: nullableString,
+    autoDisabled: z.object({ reason: z.literal("account-unavailable"), atMs: z.number().int().nonnegative() }).strict().optional(),
     lastStatus: nullableString,
     lastError: nullableString,
     lastErrorReason: nullableString,
@@ -94,6 +95,7 @@ export const safeOpenclawCronJobSchema = z
     description: z.string().max(2_000).nullable(),
     enabled: z.boolean(),
     deleteAfterRun: z.boolean(),
+    configRevision: z.string().regex(/^sha256:[A-Za-z0-9_-]{43}$/).optional(),
     agentId: nullableString,
     sessionKey: nullableString,
     createdAtMs: z.number().int().nonnegative(),
@@ -193,6 +195,7 @@ export function buildCronInventoryConfigHash(
       timezone: job.timezone,
       parseStatus: job.parseStatus,
       configFingerprint: job.configFingerprint,
+      ...(job.openclawJob?.state.autoDisabled ? { autoDisabled: job.openclawJob.state.autoDisabled } : {}),
     }));
   return sha256Fingerprint({
     schemaVersion: CRON_INVENTORY_SCHEMA_VERSION,

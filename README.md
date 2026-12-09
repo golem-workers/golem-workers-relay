@@ -993,3 +993,5 @@ Offline acceptance (no cloud spend): build, then
 `node scripts/check-working-inbox.mjs /absolute/test-install/openclaw/openclaw.mjs`.
 Uses only a temporary home, loopback gateway, synthetic report, real read tool and
 deterministic local model. It does not exercise a provider restore or Telegram.
+
+Cron inventory can carry the native account-unavailable auto-disable timestamp. Missing markers are not evidence of account retirement. Deploy the accepting backend before the emitting Relay.
