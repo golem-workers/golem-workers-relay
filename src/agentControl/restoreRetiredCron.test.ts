@@ -112,15 +112,13 @@ describe("restore an account-retired job", () => {
           defaultId: "main",
           agents: [{ id: "main", model: { primary: "openai/example" } }],
         });
-      request
-        .mockResolvedValueOnce({})
-        .mockResolvedValueOnce({
-          ...job,
-          payload,
-          enabled: true,
-          reauthorizationRequired: false,
-          state: { nextRunAtMs: Date.now() + 60000 },
-        });
+      request.mockResolvedValueOnce({}).mockResolvedValueOnce({
+        ...job,
+        payload,
+        enabled: true,
+        reauthorizationRequired: false,
+        state: { nextRunAtMs: Date.now() + 60000 },
+      });
       expect(
         await restoreRetiredCron(action, "unused", {
           request,
@@ -145,30 +143,30 @@ describe("restore an account-retired job", () => {
     },
   );
   it("does not revive unrelated consecutive failures", async () => {
-    const request = vi
-      .fn()
-      .mockResolvedValue({
-        ...old,
-        state: {
-          autoDisabled: { reason: "consecutive-failures", atMs: 20 },
-          lastRunStatus: "error",
-          lastError: "network timeout",
-        },
-      });
+    const request = vi.fn().mockResolvedValue({
+      ...old,
+      state: {
+        autoDisabled: { reason: "consecutive-failures", atMs: 20 },
+        lastRunStatus: "error",
+        lastError: "network timeout",
+      },
+    });
     expect(
       await restoreRetiredCron(action, "unused", {
         request,
         getHello: () => ({ server: { version: "2026.12.6" } }),
       }),
     ).toMatchObject({ status: "unchanged" });
-    expect(request.mock.calls.map(([method]) => method)).toEqual(["cron.get"]);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("cron.get", { id: "job" });
   });
   it("does not edit on an unknown Gateway build", async () => {
     const request = vi.fn().mockResolvedValue(old);
     await expect(
       restoreRetiredCron(action, "unused", { request }),
     ).rejects.toThrow("VERSION_UNKNOWN");
-    expect(request.mock.calls.map(([method]) => method)).toEqual(["cron.get"]);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("cron.get", { id: "job" });
   });
   it.each([
     { configRevision: "operator-edit" },
