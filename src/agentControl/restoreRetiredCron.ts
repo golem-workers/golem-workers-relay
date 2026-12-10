@@ -1,3 +1,4 @@
+import { isRetiredBindingError } from "../cronInventory/retiredBinding.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import type { AgentControlAction } from "./protocol.js";
@@ -7,6 +8,7 @@ import { subscriptionProfileId } from "./openAiSubscriptionPool.js";
 type Action = Extract<AgentControlAction, { kind: "cron.account.restore" }>;
 const view = z.object({
   id: z.string(),
+  agentId: z.string().optional(),
   createdAtMs: z.number(),
   updatedAtMs: z.number(),
   enabled: z.boolean(),
@@ -22,13 +24,15 @@ const view = z.object({
     .passthrough(),
   state: z.object({
     autoDisabled: z.object({ reason: z.string(), atMs: z.number() }).nullish(),
+    lastError: z.string().optional(),
+    lastRunStatus: z.string().optional(),
     nextRunAtMs: z.number().nullish(),
   }),
 });
 export async function restoreRetiredCron(
   a: Action,
   configPath: string,
-  gateway: { request(method: string, params: unknown): Promise<unknown> },
+  gateway: { getHello?(): {server?: {version: string}} | null; request(method: string, params: unknown): Promise<unknown> },
 ) {
   const result = (status: "restored" | "unchanged") => ({
     kind: "cron.account.restore" as const,
@@ -46,14 +50,15 @@ export async function restoreRetiredCron(
     !["cron", "every"].includes(old.schedule.kind) ||
     old.updatedAtMs !== a.disabledAtMs ||
     old.state.autoDisabled?.atMs !== a.disabledAtMs ||
-    old.state.autoDisabled.reason !== "account-unavailable"
+    (old.state.autoDisabled.reason !== "account-unavailable" && !(old.state.autoDisabled.reason === "consecutive-failures" && old.state.lastRunStatus === "error" && isRetiredBindingError(old.state.lastError)))
   )
     return result("unchanged");
-  const base = old.payload.model?.match(
-    /^(openai\/[a-zA-Z0-9._-]+)@openai:golem-[a-zA-Z0-9_-]+$/,
-  )?.[1];
-  if (!base || old.payload.kind !== "agentTurn")
-    throw Error("CRON_RESTORE_MODEL_UNRESOLVED");
+  if (old.payload.kind !== "agentTurn") throw Error("CRON_RESTORE_MODEL_UNRESOLVED");
+  const version = gateway.getHello?.()?.server?.version;
+  const match = version?.match(/^v?(\d{4})\.(\d{1,2})\.(\d{1,2})$/);
+  const knownBeta = version === "2026.12.9-beta.2";
+  if (!match && !knownBeta) throw Error("CRON_RESTORE_GATEWAY_VERSION_UNKNOWN");
+  const legacy = !!match && (+match[1]*10000 + +match[2]*100 + +match[3] < 20261206);
   const pool = await readSubscriptionPoolState(configPath);
   const target = subscriptionProfileId(a.accountId);
   if (
@@ -68,11 +73,21 @@ export async function restoreRetiredCron(
     )
   )
     throw Error("CRON_RESTORE_ASSIGNMENT_CHANGED");
-  const model = base + "@" + target;
+  let model: string | undefined;
+  if (legacy) {
+    let ref = old.payload.model;
+    if (!ref && old.sessionTarget === "isolated") {
+      const roster = z.object({defaultId:z.string(), agents:z.array(z.object({id:z.string(), model:z.object({primary:z.string().optional()}).optional()}))}).parse(await gateway.request("agents.list", {}));
+      ref = roster.agents.find(r => r.id === (old.agentId ?? roster.defaultId))?.model?.primary;
+    }
+    const base = ref?.match(/^(openai\/[a-zA-Z0-9._-]+)(?:@openai:golem-[a-zA-Z0-9_-]+)?$/)?.[1];
+    if (!base) throw Error("CRON_RESTORE_MODEL_UNRESOLVED");
+    model = base + "@" + target;
+  }
   await gateway.request("cron.update", {
     id: a.jobId,
     expectedConfigRevision: old.configRevision,
-    patch: { enabled: true, payload: { kind: "agentTurn", model } },
+    patch: { enabled: true, ...(model ? {payload: { kind: "agentTurn", model }} : {}) },
   });
   const current = await get();
   if (
@@ -86,7 +101,7 @@ export async function restoreRetiredCron(
     current.sessionTarget !== old.sessionTarget ||
     !isDeepStrictEqual(current.schedule, old.schedule) ||
     !isDeepStrictEqual(current.delivery, old.delivery) ||
-    !isDeepStrictEqual(current.payload, { ...old.payload, model })
+    !isDeepStrictEqual(current.payload, model ? { ...old.payload, model } : old.payload)
   )
     throw Error("CRON_RESTORE_READBACK_FAILED");
   return result("restored");

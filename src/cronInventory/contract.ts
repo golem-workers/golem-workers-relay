@@ -74,7 +74,7 @@ const safeOpenclawRuntimeSchema = z
     runningAtMs: nullableTimestamp,
     lastRunAtMs: nullableTimestamp,
     lastRunStatus: nullableString,
-    autoDisabled: z.object({ reason: z.literal("account-unavailable"), atMs: z.number().int().nonnegative() }).strict().optional(),
+    autoDisabled: z.object({ reason: z.enum(["account-unavailable", "consecutive-failures"]), atMs: z.number().int().nonnegative() }).strict().optional(),
     lastStatus: nullableString,
     lastError: nullableString,
     lastErrorReason: nullableString,

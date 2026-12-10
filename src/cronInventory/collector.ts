@@ -1,3 +1,4 @@
+import { isRetiredBindingError } from "./retiredBinding.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { CronExpressionParser } from "cron-parser";
@@ -306,8 +307,8 @@ function sanitizeRuntime(value: unknown) {
   const marker = asRecord(state.autoDisabled);
   const atMs = readNonnegativeInteger(marker.atMs);
   return {
-    ...(marker.reason === "account-unavailable" && atMs !== null
-      ? { autoDisabled: { reason: "account-unavailable" as const, atMs } } : {}),
+    ...((marker.reason === "account-unavailable" || (marker.reason === "consecutive-failures" && state.lastRunStatus === "error" && isRetiredBindingError(state.lastError))) && atMs !== null
+      ? { autoDisabled: { reason: marker.reason as "account-unavailable" | "consecutive-failures", atMs } } : {}),
     nextRunAtMs: readNonnegativeInteger(state.nextRunAtMs),
     runningAtMs: readNonnegativeInteger(state.runningAtMs),
     lastRunAtMs: readNonnegativeInteger(state.lastRunAtMs),
