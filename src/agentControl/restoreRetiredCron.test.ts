@@ -60,7 +60,12 @@ describe("restore an account-retired job", () => {
       .mockResolvedValueOnce({})
       .mockResolvedValue(restored);
     expect(
-      (await restoreRetiredCron(action, "unused", { request })).status,
+      (
+        await restoreRetiredCron(action, "unused", {
+          request,
+          getHello: () => ({ server: { version: "2026.11.12" } }),
+        })
+      ).status,
     ).toBe("restored");
     expect(request.mock.calls[1]).toEqual([
       "cron.update",
@@ -74,11 +79,94 @@ describe("restore an account-retired job", () => {
       },
     ]);
     expect(
-      (await restoreRetiredCron(action, "unused", { request })).status,
+      (
+        await restoreRetiredCron(action, "unused", {
+          request,
+          getHello: () => ({ server: { version: "2026.11.12" } }),
+        })
+      ).status,
     ).toBe("unchanged");
     expect(
       request.mock.calls.filter(([m]) => m === "cron.update"),
     ).toHaveLength(1);
+  });
+  it.each(["2026.12.6", "2026.11.12"])(
+    "restores inherited-model isolated job on %s",
+    async (version) => {
+      const job = {
+        ...old,
+        payload: { kind: "agentTurn", message: "task" },
+        state: {
+          autoDisabled: { reason: "consecutive-failures", atMs: 20 },
+          lastRunStatus: "error",
+          lastError: "CRON_INFERENCE_ACCOUNT_RETIRED",
+        },
+      };
+      const legacy = version === "2026.11.12";
+      const payload = legacy
+        ? { ...job.payload, model: "openai/example@openai:golem-new" }
+        : job.payload;
+      const request = vi.fn().mockResolvedValueOnce(job);
+      if (legacy)
+        request.mockResolvedValueOnce({
+          defaultId: "main",
+          agents: [{ id: "main", model: { primary: "openai/example" } }],
+        });
+      request.mockResolvedValueOnce({}).mockResolvedValueOnce({
+        ...job,
+        payload,
+        enabled: true,
+        reauthorizationRequired: false,
+        state: { nextRunAtMs: Date.now() + 60000 },
+      });
+      expect(
+        await restoreRetiredCron(action, "unused", {
+          request,
+          getHello: () => ({ server: { version } }),
+        }),
+      ).toMatchObject({ status: "restored" });
+      expect(request).toHaveBeenCalledWith("cron.update", {
+        id: "job",
+        expectedConfigRevision: "rev",
+        patch: {
+          enabled: true,
+          ...(legacy
+            ? {
+                payload: {
+                  kind: "agentTurn",
+                  model: "openai/example@openai:golem-new",
+                },
+              }
+            : {}),
+        },
+      });
+    },
+  );
+  it("does not revive unrelated consecutive failures", async () => {
+    const request = vi.fn().mockResolvedValue({
+      ...old,
+      state: {
+        autoDisabled: { reason: "consecutive-failures", atMs: 20 },
+        lastRunStatus: "error",
+        lastError: "network timeout",
+      },
+    });
+    expect(
+      await restoreRetiredCron(action, "unused", {
+        request,
+        getHello: () => ({ server: { version: "2026.12.6" } }),
+      }),
+    ).toMatchObject({ status: "unchanged" });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("cron.get", { id: "job" });
+  });
+  it("does not edit on an unknown Gateway build", async () => {
+    const request = vi.fn().mockResolvedValue(old);
+    await expect(
+      restoreRetiredCron(action, "unused", { request }),
+    ).rejects.toThrow("VERSION_UNKNOWN");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("cron.get", { id: "job" });
   });
   it.each([
     { configRevision: "operator-edit" },
@@ -90,7 +178,12 @@ describe("restore an account-retired job", () => {
   ])("preserves manual change or obsolete identity %o", async (change) => {
     const request = vi.fn().mockResolvedValue({ ...old, ...change });
     expect(
-      (await restoreRetiredCron(action, "unused", { request })).status,
+      (
+        await restoreRetiredCron(action, "unused", {
+          request,
+          getHello: () => ({ server: { version: "2026.11.12" } }),
+        })
+      ).status,
     ).toBe("unchanged");
     expect(request).toHaveBeenCalledTimes(1);
   });
@@ -98,14 +191,20 @@ describe("restore an account-retired job", () => {
     pool.mockResolvedValue(null);
     const request = vi.fn().mockResolvedValue(old);
     await expect(
-      restoreRetiredCron(action, "unused", { request }),
+      restoreRetiredCron(action, "unused", {
+        request,
+        getHello: () => ({ server: { version: "2026.11.12" } }),
+      }),
     ).rejects.toThrow("ASSIGNMENT_CHANGED");
     expect(request).toHaveBeenCalledTimes(1);
   });
   it("never reports success without readback", async () => {
     const request = vi.fn().mockResolvedValue(old);
     await expect(
-      restoreRetiredCron(action, "unused", { request }),
+      restoreRetiredCron(action, "unused", {
+        request,
+        getHello: () => ({ server: { version: "2026.11.12" } }),
+      }),
     ).rejects.toThrow("READBACK_FAILED");
   });
 });
