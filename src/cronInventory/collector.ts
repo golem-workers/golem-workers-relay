@@ -302,13 +302,13 @@ function sanitizeFailureAlert(value: unknown) {
   };
 }
 
-function sanitizeRuntime(value: unknown) {
+function sanitizeRuntime(value: unknown): NonNullable<CronInventoryEntry["openclawJob"]>["state"] {
   const state = asRecord(value);
   const marker = asRecord(state.autoDisabled);
   const atMs = readNonnegativeInteger(marker.atMs);
   return {
     ...((marker.reason === "account-unavailable" || (marker.reason === "consecutive-failures" && state.lastRunStatus === "error" && isRetiredBindingError(state.lastError))) && atMs !== null
-      ? { autoDisabled: { reason: marker.reason as "account-unavailable" | "consecutive-failures", atMs } } : {}),
+      ? { autoDisabled: { reason: marker.reason, atMs } } : {}),
     nextRunAtMs: readNonnegativeInteger(state.nextRunAtMs),
     runningAtMs: readNonnegativeInteger(state.runningAtMs),
     lastRunAtMs: readNonnegativeInteger(state.lastRunAtMs),
