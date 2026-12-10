@@ -32,7 +32,10 @@ const view = z.object({
 export async function restoreRetiredCron(
   a: Action,
   configPath: string,
-  gateway: { getHello?(): {server?: {version: string}} | null; request(method: string, params: unknown): Promise<unknown> },
+  gateway: {
+    getHello?(): { server?: { version: string } } | null;
+    request(method: string, params: unknown): Promise<unknown>;
+  },
 ) {
   const result = (status: "restored" | "unchanged") => ({
     kind: "cron.account.restore" as const,
@@ -50,15 +53,22 @@ export async function restoreRetiredCron(
     !["cron", "every"].includes(old.schedule.kind) ||
     old.updatedAtMs !== a.disabledAtMs ||
     old.state.autoDisabled?.atMs !== a.disabledAtMs ||
-    (old.state.autoDisabled.reason !== "account-unavailable" && !(old.state.autoDisabled.reason === "consecutive-failures" && old.state.lastRunStatus === "error" && isRetiredBindingError(old.state.lastError)))
+    (old.state.autoDisabled.reason !== "account-unavailable" &&
+      !(
+        old.state.autoDisabled.reason === "consecutive-failures" &&
+        old.state.lastRunStatus === "error" &&
+        isRetiredBindingError(old.state.lastError)
+      ))
   )
     return result("unchanged");
-  if (old.payload.kind !== "agentTurn") throw Error("CRON_RESTORE_MODEL_UNRESOLVED");
+  if (old.payload.kind !== "agentTurn")
+    throw Error("CRON_RESTORE_MODEL_UNRESOLVED");
   const version = gateway.getHello?.()?.server?.version;
   const match = version?.match(/^v?(\d{4})\.(\d{1,2})\.(\d{1,2})$/);
   const knownBeta = version === "2026.12.9-beta.2";
   if (!match && !knownBeta) throw Error("CRON_RESTORE_GATEWAY_VERSION_UNKNOWN");
-  const legacy = !!match && (+match[1]*10000 + +match[2]*100 + +match[3] < 20261206);
+  const legacy =
+    !!match && +match[1] * 10000 + +match[2] * 100 + +match[3] < 20261206;
   const pool = await readSubscriptionPoolState(configPath);
   const target = subscriptionProfileId(a.accountId);
   if (
@@ -77,17 +87,34 @@ export async function restoreRetiredCron(
   if (legacy) {
     let ref = old.payload.model;
     if (!ref && old.sessionTarget === "isolated") {
-      const roster = z.object({defaultId:z.string(), agents:z.array(z.object({id:z.string(), model:z.object({primary:z.string().optional()}).optional()}))}).parse(await gateway.request("agents.list", {}));
-      ref = roster.agents.find(r => r.id === (old.agentId ?? roster.defaultId))?.model?.primary;
+      const roster = z
+        .object({
+          defaultId: z.string(),
+          agents: z.array(
+            z.object({
+              id: z.string(),
+              model: z.object({ primary: z.string().optional() }).optional(),
+            }),
+          ),
+        })
+        .parse(await gateway.request("agents.list", {}));
+      ref = roster.agents.find(
+        (r) => r.id === (old.agentId ?? roster.defaultId),
+      )?.model?.primary;
     }
-    const base = ref?.match(/^(openai\/[a-zA-Z0-9._-]+)(?:@openai:golem-[a-zA-Z0-9_-]+)?$/)?.[1];
+    const base = ref?.match(
+      /^(openai\/[a-zA-Z0-9._-]+)(?:@openai:golem-[a-zA-Z0-9_-]+)?$/,
+    )?.[1];
     if (!base) throw Error("CRON_RESTORE_MODEL_UNRESOLVED");
     model = base + "@" + target;
   }
   await gateway.request("cron.update", {
     id: a.jobId,
     expectedConfigRevision: old.configRevision,
-    patch: { enabled: true, ...(model ? {payload: { kind: "agentTurn", model }} : {}) },
+    patch: {
+      enabled: true,
+      ...(model ? { payload: { kind: "agentTurn", model } } : {}),
+    },
   });
   const current = await get();
   if (
@@ -101,7 +128,10 @@ export async function restoreRetiredCron(
     current.sessionTarget !== old.sessionTarget ||
     !isDeepStrictEqual(current.schedule, old.schedule) ||
     !isDeepStrictEqual(current.delivery, old.delivery) ||
-    !isDeepStrictEqual(current.payload, model ? { ...old.payload, model } : old.payload)
+    !isDeepStrictEqual(
+      current.payload,
+      model ? { ...old.payload, model } : old.payload,
+    )
   )
     throw Error("CRON_RESTORE_READBACK_FAILED");
   return result("restored");
