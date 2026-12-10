@@ -90,6 +90,16 @@ describe("restore an account-retired job", () => {
     expect(await restoreRetiredCron(action,"unused",{request,getHello:()=>({server:{version}})})).toMatchObject({status:"restored"});
     expect(request).toHaveBeenCalledWith("cron.update",{id:"job",expectedConfigRevision:"rev",patch:{enabled:true,...(legacy?{payload:{kind:"agentTurn",model:"openai/example@openai:golem-new"}}:{})}});
   });
+  it("does not revive unrelated consecutive failures", async () => {
+    const request = vi.fn().mockResolvedValue({...old, state:{autoDisabled:{reason:"consecutive-failures",atMs:20},lastRunStatus:"error",lastError:"network timeout"}});
+    expect(await restoreRetiredCron(action,"unused",{request,getHello:()=>({server:{version:"2026.12.6"}})})).toMatchObject({status:"unchanged"});
+    expect(request.mock.calls.map(([method])=>method)).toEqual(["cron.get"]);
+  });
+  it("does not edit on an unknown Gateway build", async () => {
+    const request = vi.fn().mockResolvedValue(old);
+    await expect(restoreRetiredCron(action,"unused",{request})).rejects.toThrow("VERSION_UNKNOWN");
+    expect(request.mock.calls.map(([method])=>method)).toEqual(["cron.get"]);
+  });
   it.each([
     { configRevision: "operator-edit" },
     { updatedAtMs: 21 },
