@@ -21,7 +21,7 @@ it("only recovers new system markers, once, without session files", async () => 
   try {
     const marker = {role:"system", timestamp:11, content:"Session was just compacted.",__openclaw:{id:"n1"}};
     const input = {stateDir:d,sessionKey:"main",scanStart:{sessionFile:null,lineCount:0,gatewayStartMs:10},
-      history:async()=>({messages:[{...marker,role:"user"},{...marker,timestamp:9},marker,marker]})};
+      history:()=>Promise.resolve({messages:[{...marker,role:"user"},{...marker,timestamp:9},marker,marker]})};
     const result = await readNewCompactionNoticeCandidates(input);
     expect(result).toHaveLength(1);
     await markCompactionNoticeCandidatesDelivered({stateDir:d,candidates:result});
