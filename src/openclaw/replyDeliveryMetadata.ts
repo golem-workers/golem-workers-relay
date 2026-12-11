@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { transcriptInPostgres } from "./transcriptStorage.js";
+import { resolveOpenclawConfigPath } from "../common/utils/paths.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveOpenclawStateDir } from "../common/utils/paths.js";
@@ -21,6 +24,25 @@ export async function restoreReplyDeliveryMetadata(input: {
   const identity = record(message?.__openclaw);
   if (!message || message.role !== "assistant" || typeof identity?.id !== "string" ||
       identity.runId !== input.runId) return input.message;
+  const configPath = input.stateDir ? path.join(input.stateDir, "openclaw.json") : resolveOpenclawConfigPath();
+  if (transcriptInPostgres(configPath)) {
+    if (record(message.openclawDelivery)) return input.message;
+    const stateDir = input.stateDir ?? resolveOpenclawStateDir();
+    const delivery = await new Promise<unknown>((resolve, reject) => {
+      const child = execFile("openclaw", ["golem-runtime-auth", "reply"], {
+        timeout: 30000, maxBuffer: 262144, env: { ...process.env, OPENCLAW_CONFIG_PATH: configPath,
+          OPENCLAW_STATE_DIR: stateDir, OPENCLAW_AGENT_DIR: path.join(stateDir, "agents/main/agent") },
+      }, (err, stdout) => {
+        const match = /^GOLEM_REPLY:(.+)$/m.exec(stdout);
+        if (err || !match) return reject(new Error("Native transcript metadata unavailable"));
+        try { resolve(JSON.parse(match[1])); } catch { reject(new Error("Invalid native transcript metadata")); }
+      });
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(JSON.stringify({ sessionKey: input.sessionKey.startsWith("agent:") ? input.sessionKey :
+        "agent:main:" + input.sessionKey, eventId: identity.id, runId: input.runId }));
+    });
+    return record(delivery) ? { ...message, openclawDelivery: delivery } : input.message;
+  }
   const databasePath = path.join(input.stateDir ?? resolveOpenclawStateDir(process.env),
     "agents", "main", "agent", "openclaw-agent.sqlite");
   try {
