@@ -11,7 +11,8 @@ cleanup(){ if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null; fi; rm -rf -
 trap cleanup EXIT
 mkdir -p "$tmp/home" "$tmp/state/extensions/golem-runtime-auth" "$tmp/state/extensions/relay-pg-proof" "$tmp/state/agents/main/agent"
 openssl rand -hex 32 >"$tmp/password"
-cid=$(docker run --rm -d --memory=256m --tmpfs /var/lib/postgresql/data:rw,size=128m -v "$tmp/password:/test-password:ro" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD_FILE=/test-password postgres:16-alpine)
+printf 'POSTGRES_PASSWORD=%s\n' "$(cat "$tmp/password")" >"$tmp/postgres.env"
+cid=$(docker run --rm -d --memory=256m --tmpfs /var/lib/postgresql/data:rw,size=128m --env-file "$tmp/postgres.env" -p 127.0.0.1::5432 postgres:16-alpine)
 for _ in $(seq 1 60); do docker exec "$cid" pg_isready -U postgres >/dev/null && break; sleep 1; done
 docker exec "$cid" psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS unaccent; CREATE EXTENSION IF NOT EXISTS pg_trgm;'
 port=$(docker port "$cid" 5432/tcp|cut -d: -f2)
