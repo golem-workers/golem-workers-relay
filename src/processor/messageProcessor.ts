@@ -1,3 +1,4 @@
+import { transcriptInPostgres } from "../openclaw/transcriptStorage.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -924,6 +925,7 @@ async function processSingleMessage(input: {
         const chatSessionKey = msg.input.sessionKey;
         const compactionNoticeScanStart = (() => {
           try {
+            if (transcriptInPostgres()) return { sessionFile: null, lineCount: 0, gatewayStartMs: Date.now() };
             return captureCompactionNoticeScanStart({ sessionKey: chatSessionKey });
           } catch (error) {
             logger.warn(
@@ -1078,6 +1080,7 @@ async function processSingleMessage(input: {
           openclawRunId,
           openclawMeta,
           scanStart: compactionNoticeScanStart,
+          history: () => gateway.request("chat.history", { sessionKey: chatSessionKey, limit: 100 }, { timeoutMs: 5000 }),
         });
         } catch (error) {
           taskTimeout.clear();
@@ -1593,12 +1596,14 @@ async function maybeDeliverCompactionLifecycleNotice(input: {
   openclawRunId: string | null | undefined;
   openclawMeta: unknown;
   scanStart: CompactionNoticeScanStart;
+  history: () => Promise<unknown>;
 }): Promise<void> {
   let candidates: Awaited<ReturnType<typeof readNewCompactionNoticeCandidates>>;
   try {
     candidates = await readNewCompactionNoticeCandidates({
       sessionKey: input.sessionKey,
       scanStart: input.scanStart,
+      history: input.history,
       maxCandidates: 10,
     });
   } catch (error) {

@@ -1,9 +1,11 @@
 import fs from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import type { Readable } from "node:stream";
 import JSON5 from "json5";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { activeConfigLockDescriptors } from "./ownerFence.js";
 
 // Cold public-SDK admission can scan both shared and agent databases. A healthy
@@ -89,15 +91,29 @@ try {
 } ${sanitizedWriterCatch}
 `;
 
+// A missing CLI plugin can render help; exit 0 alone is not a write receipt.
+function nativeReceipt(stdout: Readable | null, nonce: string): () => boolean {
+  const marker = "GOLEM_AUTH_APPLIED:" + nonce + "\n";
+  let tail = "", seen = false;
+  stdout?.on("data", (chunk: Buffer) => {
+    const text = tail + chunk.toString("utf8");
+    seen ||= text.includes(marker);
+    tail = text.slice(-marker.length);
+  });
+  return () => seen;
+}
+
 export async function writeRuntimeAuth(input: { configPath: string } & (
   { profileId: string; credential: Record<string, unknown>; clearOAuth?: false } | { clearOAuth: true }
 )): Promise<void> {
   const sdk = await resolveRuntimeAuthSdk();
   const configPath = path.resolve(input.configPath);
+  const useNative = await usesNativeAuthCli(configPath);
+  const ack = randomUUID();
   const custody = activeConfigLockDescriptors(configPath);
   const custodyEnv = custody ? { GOLEM_CONFIG_MODEL_FD: "3", GOLEM_CONFIG_OWNER_FD: "4" } : {};
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, ["--input-type=module", "-e", writer, pathToFileURL(sdk).href], {
+    const child = spawn(useNative ? "openclaw" : process.execPath, useNative ? ["golem-runtime-auth", "single"] : ["--input-type=module", "-e", writer, pathToFileURL(sdk).href], {
       env: {
         ...process.env,
         ...custodyEnv,
@@ -105,8 +121,9 @@ export async function writeRuntimeAuth(input: { configPath: string } & (
         OPENCLAW_STATE_DIR: path.dirname(configPath),
         OPENCLAW_AGENT_DIR: path.join(path.dirname(configPath), "agents", "main", "agent"),
       },
-      stdio: custody ? ["pipe", "ignore", "ignore", custody.model, custody.owner] : ["pipe", "ignore", "ignore"],
+      stdio: custody ? ["pipe", useNative ? "pipe" : "ignore", "ignore", custody.model, custody.owner] : ["pipe", useNative ? "pipe" : "ignore", "ignore"],
     });
+    const acknowledged = nativeReceipt(child.stdout, ack);
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, AUTH_WRITER_TIMEOUT_MS);
     child.once("error", () => {
@@ -115,7 +132,7 @@ export async function writeRuntimeAuth(input: { configPath: string } & (
     });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
-      if (code === 0 && !timedOut) resolve();
+      if (code === 0 && !timedOut && (!useNative || acknowledged())) resolve();
       else {
         const stage = timedOut ? "TIMEOUT" : writerFailureStage(code);
         const diagnostic = `AUTH_WRITER_${stage}_EXIT_${code ?? "NONE"}_${signal ?? "NONE"}`;
@@ -129,7 +146,7 @@ export async function writeRuntimeAuth(input: { configPath: string } & (
       return;
     }
     stdin.on("error", () => { /* close/error above reports a sanitized failure */ });
-    stdin.end(JSON.stringify(input));
+    stdin.end(JSON.stringify(useNative ? { ...input, ack } : input));
   });
 }
 
@@ -147,7 +164,42 @@ export async function writeRuntimeAuthPool(input: {
   const snapshotSdk = createRequire(sdk).resolve("openclaw/plugin-sdk/runtime-config-snapshot");
   const agentScopeSdk = createRequire(sdk).resolve("openclaw/plugin-sdk/agent-scope-runtime");
   const runtimeConfig: unknown = JSON5.parse(await fs.readFile(configPath, "utf8"));
-  const body = `
+  const useNative = usesPg(runtimeConfig);
+  const body = poolWriterProgram(updateSubscriptionPoolStore);
+  const ack = randomUUID();
+  const custody = activeConfigLockDescriptors(configPath);
+  const custodyEnv = custody ? { GOLEM_CONFIG_MODEL_FD: "3", GOLEM_CONFIG_OWNER_FD: "4" } : {};
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(useNative ? "openclaw" : process.execPath, useNative ? ["golem-runtime-auth", "pool"] : ["--input-type=module", "-e", body, pathToFileURL(sdk).href, pathToFileURL(sessionSdk).href, pathToFileURL(snapshotSdk).href, pathToFileURL(agentScopeSdk).href], {
+      env: { ...process.env, ...custodyEnv, OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: path.dirname(configPath), OPENCLAW_AGENT_DIR: path.join(path.dirname(configPath), "agents", "main", "agent") },
+      stdio: custody ? ["pipe", useNative ? "pipe" : "ignore", "ignore", custody.model, custody.owner] : ["pipe", useNative ? "pipe" : "ignore", "ignore"],
+    });
+    const acknowledged = nativeReceipt(child.stdout, ack);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, AUTH_WRITER_TIMEOUT_MS);
+    child.once("error", () => { clearTimeout(timer); reject(new RuntimeAuthWriterError("AUTH_POOL_WRITER_SPAWN_FAILED", "Unable to start runtime subscription writer.")); });
+    child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0 && !timedOut && (!useNative || acknowledged())) resolve();
+      else {
+        const stage = timedOut ? "TIMEOUT" : writerFailureStage(code);
+        const diagnostic = `AUTH_POOL_WRITER_${stage}_EXIT_${code ?? "NONE"}_${signal ?? "NONE"}`;
+        reject(new RuntimeAuthWriterError(diagnostic, `Runtime subscription writer refused the update (${diagnostic}); no success acknowledgement was recorded.`));
+      }
+    });
+    const stdin = child.stdin;
+    if (!stdin) {
+      clearTimeout(timer); child.kill("SIGKILL");
+      reject(new RuntimeAuthWriterError("AUTH_POOL_WRITER_SPAWN_FAILED", "Runtime authorization writer input pipe is unavailable."));
+      return;
+    }
+    stdin.on("error", () => { /* sanitized close result owns failure */ });
+    stdin.end(JSON.stringify(useNative ? { ...input, ack } : { ...input, runtimeConfig }));
+  });
+}
+
+function poolWriterProgram(updateSubscriptionPoolStore: typeof import("./openAiSubscriptionPool.js").updateSubscriptionPoolStore) {
+  return `
 let failureExit = 4;
 try {
  let raw = ""; for await (const chunk of process.stdin) raw += chunk;
@@ -236,32 +288,44 @@ try {
  process.exit(0);
 } ${sanitizedWriterCatch}
 `;
-  const custody = activeConfigLockDescriptors(configPath);
-  const custodyEnv = custody ? { GOLEM_CONFIG_MODEL_FD: "3", GOLEM_CONFIG_OWNER_FD: "4" } : {};
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, ["--input-type=module", "-e", body, pathToFileURL(sdk).href, pathToFileURL(sessionSdk).href, pathToFileURL(snapshotSdk).href, pathToFileURL(agentScopeSdk).href], {
-      env: { ...process.env, ...custodyEnv, OPENCLAW_CONFIG_PATH: configPath, OPENCLAW_STATE_DIR: path.dirname(configPath), OPENCLAW_AGENT_DIR: path.join(path.dirname(configPath), "agents", "main", "agent") },
-      stdio: custody ? ["pipe", "ignore", "ignore", custody.model, custody.owner] : ["pipe", "ignore", "ignore"],
+}
+
+// Build-time only: produce fixed CLI action source. The plugin never accepts a
+// script, SDK path or configuration from its caller.
+export async function nativeAuthPluginPrograms(): Promise<Record<"single" | "pool", string>> {
+  const { updateSubscriptionPoolStore } = await import("./openAiSubscriptionPool.js");
+  const modules = ["provider-auth", "session-store-runtime", "runtime-config-snapshot", "agent-scope-runtime"];
+  const native = (program: string) => modules.reduce((p, m, i) =>
+    p.replaceAll("process.argv[" + (i + 1) + "]", JSON.stringify("openclaw/plugin-sdk/" + m)), program)
+      .replace("const input = JSON.parse(raw);", "const input = JSON.parse(raw); input.runtimeConfig = api.config;")
+      .replace("process.exit(updated ? 0 : 3);", "if (!updated) process.exit(3); process.stdout.write('GOLEM_AUTH_APPLIED:'+input.ack+'\\n'); return;")
+      .replace("process.exit(0);", "process.stdout.write('GOLEM_AUTH_APPLIED:'+input.ack+'\\n'); return;")
+      .replace("setRuntimeConfigSnapshot(input.runtimeConfig);", "// Native OpenClaw CLI already owns the admitted runtime snapshot.")
+      .replace("for await (const chunk of process.stdin) raw += chunk;", "for await (const chunk of process.stdin) { if (raw.length + chunk.length > 4194304) process.exit(2); raw += chunk; }");
+  return { single: native(writer), pool: native(poolWriterProgram(updateSubscriptionPoolStore)) };
+}
+
+function usesPg(cfg: unknown) {
+  const d = (cfg as { database?: { engine?: string; families?: Record<string, { engine?: string }> } } | null)?.database;
+  return ["state", "agent"].some(f => (d?.families?.[f]?.engine ?? d?.engine) === "postgres");
+}
+
+export async function usesNativeAuthCli(configPath: string): Promise<boolean> {
+  try { return usesPg(JSON5.parse(await fs.readFile(configPath, "utf8"))); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+}
+
+// The authority process publishes only three boolean facts, never credential values.
+export async function readNativeAuthFacts(configPath: string): Promise<{ subscription: boolean; apiKey: boolean; usableApiKey: boolean }> {
+  const root = path.dirname(path.resolve(configPath));
+  return await new Promise((resolve, reject) => {
+    execFile("openclaw", ["golem-runtime-auth", "facts"], {
+      env: { ...process.env, OPENCLAW_CONFIG_PATH: path.resolve(configPath), OPENCLAW_STATE_DIR: root, OPENCLAW_AGENT_DIR: path.join(root, "agents/main/agent") },
+      timeout: 60_000, maxBuffer: 64_000, encoding: "utf8",
+    }, (error, stdout) => {
+      const match = /^GOLEM_AUTH_FACTS:([01])([01])([01])$/m.exec(stdout);
+      if (error || !match) reject(new RuntimeAuthWriterError("AUTH_NATIVE_FACTS_UNAVAILABLE", "OpenClaw did not confirm the native credential facts."));
+      else resolve({ subscription: match[1] === "1", apiKey: match[2] === "1", usableApiKey: match[3] === "1" });
     });
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, AUTH_WRITER_TIMEOUT_MS);
-    child.once("error", () => { clearTimeout(timer); reject(new RuntimeAuthWriterError("AUTH_POOL_WRITER_SPAWN_FAILED", "Unable to start runtime subscription writer.")); });
-    child.once("close", (code, signal) => {
-      clearTimeout(timer);
-      if (code === 0 && !timedOut) resolve();
-      else {
-        const stage = timedOut ? "TIMEOUT" : writerFailureStage(code);
-        const diagnostic = `AUTH_POOL_WRITER_${stage}_EXIT_${code ?? "NONE"}_${signal ?? "NONE"}`;
-        reject(new RuntimeAuthWriterError(diagnostic, `Runtime subscription writer refused the update (${diagnostic}); no success acknowledgement was recorded.`));
-      }
-    });
-    const stdin = child.stdin;
-    if (!stdin) {
-      clearTimeout(timer); child.kill("SIGKILL");
-      reject(new RuntimeAuthWriterError("AUTH_POOL_WRITER_SPAWN_FAILED", "Runtime authorization writer input pipe is unavailable."));
-      return;
-    }
-    stdin.on("error", () => { /* sanitized close result owns failure */ });
-    stdin.end(JSON.stringify({ ...input, runtimeConfig }));
   });
 }

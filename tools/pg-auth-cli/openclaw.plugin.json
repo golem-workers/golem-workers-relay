@@ -1,0 +1,1 @@
+{"id":"golem-runtime-auth","cliCommands":[{"name":"golem-runtime-auth","description":"Apply a managed credential operation from stdin","hasSubcommands":false}],"configSchema":{"type":"object","properties":{},"additionalProperties":false}}

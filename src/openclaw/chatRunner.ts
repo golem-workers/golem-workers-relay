@@ -1,3 +1,4 @@
+import { transcriptInPostgres } from "./transcriptStorage.js";
 import type { SubscriptionUsageCollector } from "./subscriptionUsage.js";
 import { readSubscriptionRuntime } from "./subscriptionRuntime.js";
 import { GatewayClient } from "./gatewayClient.js";
@@ -435,6 +436,7 @@ function matchesTranscriptUserMessage(candidateText: string, requestText: string
 }
 
 async function readSessionsMapFromState(): Promise<Record<string, unknown> | null> {
+  if (transcriptInPostgres()) return null;
   const sessionsMapFile = path.join(resolveDefaultStateDir(), "agents", "main", "sessions", "sessions.json");
   const raw = await fs.readFile(sessionsMapFile, "utf8").catch(() => "");
   if (!raw.trim()) return null;
