@@ -10,7 +10,8 @@ import { __testing as codexLoginTesting, hasChatGptRouteOverrides } from "./code
 import { __testing as githubAuthTesting } from "./githubAuth.js";
 import { executeAgentControl as executeAgentControlImpl } from "./executeAgentControl.js";
 
-vi.mock("./runtimeAuthWriter.js", async () => ({
+vi.mock(import("./runtimeAuthWriter.js"), async (importOriginal) => ({
+  ...await importOriginal(),
   writeRuntimeAuth: (await import("./__tests__/runtimeAuthWriter.fixture.js")).legacyRuntimeAuthWriter,
 }));
 
