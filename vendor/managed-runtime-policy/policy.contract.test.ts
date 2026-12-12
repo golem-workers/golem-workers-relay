@@ -271,3 +271,13 @@ it("enables a future model in UI metadata and both runtimes by adding only catal
 it.each(["gpt-image-2", "gpt-realtime", "sora-2", "text-embedding-3-small", "gpt-99-unreviewed"])("does not infer conversational support from the name %s", model => {
   expect(engine.codexCompatibility(fixture(), "openai/" + model).supported).toBe(false);
 });
+
+it("keeps Astra 6.3 on Codex and preserves max reasoning in the generated remote policy", () => {
+  const ref = "openai/gpt-6.3-astra";
+  const config = { auth: { profiles: { login: { provider: "openai", mode: "oauth" } } }, agents: { defaults: { model: { primary: ref, fallbacks: [] }, thinkingDefault: "max", models: { [ref]: {} } } } };
+  runInNewContext(MANAGED_RUNTIME_FACTORY_SOURCE + "createManagedRuntimePolicy().normalizeConfig(config, policy);", { config, policy: codex, URL });
+  expect(config.agents.defaults).toMatchObject({
+    model: { primary: ref, fallbacks: [] }, thinkingDefault: "max",
+    models: { [ref]: { agentRuntime: { id: "codex" } } },
+  });
+});
