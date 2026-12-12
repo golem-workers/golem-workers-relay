@@ -1581,6 +1581,42 @@
       "purposes": [
         "videoGeneration"
       ]
+    },
+    "gpt-6.3-astra": {
+      "pricing": {
+        "kind": "tokens",
+        "text": {
+          "inputUsdPer1M": 8,
+          "cachedInputUsdPer1M": 0.4,
+          "cacheWriteInputUsdPer1M": 10,
+          "outputUsdPer1M": 40
+        },
+        "longContext": {
+          "inputTokenThreshold": 272000,
+          "inputMultiplier": 2,
+          "outputMultiplier": 1.5
+        }
+      },
+      "capabilities": {
+        "codex": true,
+        "reasoning": true,
+        "reasoningLevels": [
+          "off",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ],
+        "fastMode": true
+      },
+      "purposes": [
+        "main",
+        "image",
+        "pdf"
+      ],
+      "curated": true
     }
   },
   "aliases": {
