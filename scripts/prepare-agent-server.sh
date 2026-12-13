@@ -1453,6 +1453,10 @@ NODE
   install_openclaw_capability_plugin moonshot "${MOONSHOT_PLUGIN_INSTALL_SPEC}"
   install_openclaw_capability_plugin perplexity "${PERPLEXITY_PLUGIN_INSTALL_SPEC}"
 
+  # Bundle the matching root-only CLI with the image, before the runtime is sealed.
+  set_step "openclaw_pg_auth_cli_install"
+  openclaw plugins install --force "${OPENCLAW_PLUGIN_CAPABILITY_ARGS[@]}" "${RELAY_REPO_DIR}/tools/pg-auth-cli"
+
   set_step "openclaw_snapshot_managed_runtime_policy"
   node "${RELAY_REPO_DIR}/scripts/managed-runtime-normalize.mjs" /root/.openclaw/openclaw.json
 
@@ -1477,7 +1481,7 @@ import path from "node:path"
 
 const configDir = path.join(os.homedir(), ".openclaw")
 const configPath = path.join(configDir, "openclaw.json")
-const requiredPluginIds = ["relay-channel", "codex", "whatsapp", "moonshot", "perplexity"]
+const requiredPluginIds = ["golem-runtime-auth", "relay-channel", "codex", "whatsapp", "moonshot", "perplexity"]
 // Keep optional integrations installed for UI activation, but cold by default.
 const installedButDisabledPluginIds = ["relay-channel", "codex", "telegram", "whatsapp", "moonshot", "perplexity"]
 const stalePluginIds = ["memory-lancedb-pro", "memory-lancedb"]
@@ -1531,8 +1535,9 @@ function resolvePluginInstallDir(pluginId, installRecord) {
     if (manifest?.id !== pluginId) {
       throw new Error(`Unexpected plugin id in ${manifestPath}`)
     }
-    if (!fs.existsSync(path.join(resolved, "dist", "index.js"))) {
-      throw new Error(`Missing plugin dist/index.js in ${resolved}`)
+    const entry = pluginId === "golem-runtime-auth" ? "index.js" : "dist/index.js"
+    if (!fs.existsSync(path.join(resolved, entry))) {
+      throw new Error(`Missing plugin ${entry} in ${resolved}`)
     }
     return resolved
   }
@@ -1714,7 +1719,7 @@ import tempfile
 root = pathlib.Path('/root')
 state = root / '.openclaw'
 db = state / 'state/openclaw.sqlite'
-required = {'codex', 'whatsapp', 'moonshot', 'perplexity', 'relay-channel'}
+required = {'golem-runtime-auth', 'codex', 'whatsapp', 'moonshot', 'perplexity', 'relay-channel'}
 
 def require(condition, message):
     if not condition:
@@ -1755,7 +1760,7 @@ def validate_records(records):
         require(any(install.is_relative_to(state / name) for name in ('npm', 'extensions')),
                 'Plugin install outside retained paths: ' + plugin_id)
         manifest = json.loads((install / 'openclaw.plugin.json').read_text())
-        require(manifest.get('id') == plugin_id and (install / 'dist/index.js').is_file(),
+        require(manifest.get('id') == plugin_id and (install / ('index.js' if plugin_id == 'golem-runtime-auth' else 'dist/index.js')).is_file(),
                 'Invalid plugin payload: ' + plugin_id)
 
 # Do not follow retained top-level links or links on paths traversed for deletion.

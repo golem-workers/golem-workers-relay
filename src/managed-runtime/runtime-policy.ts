@@ -58,8 +58,14 @@ export async function withManagedRuntimePolicy<T>(configPath: string, incoming: 
   });
 }
 export async function runtimeContext(configPath: string): Promise<RuntimeContext> {
+  const { usesNativeAuthCli, readNativeAuthFacts } = await import("../agentControl/runtimeAuthWriter.js");
+  const allowMissingAuth = scope.getStore()?.configPath === path.resolve(configPath) && scope.getStore()?.allowMissingAuth === true;
+  if (await usesNativeAuthCli(configPath)) {
+    const facts = await readNativeAuthFacts(configPath);
+    return { allowMissingAuth, env: process.env, subscriptionAuth: facts.subscription, apiKeyAuth: facts.apiKey };
+  }
   const { hasPersistedChatGptSubscription, hasPersistedOpenAiApiKey } = await import("../agentControl/codexLogin.js");
-  return { allowMissingAuth: scope.getStore()?.configPath === path.resolve(configPath) && scope.getStore()?.allowMissingAuth === true, env: process.env, subscriptionAuth: await hasPersistedChatGptSubscription(configPath), apiKeyAuth: await hasPersistedOpenAiApiKey(configPath) };
+  return { allowMissingAuth, env: process.env, subscriptionAuth: await hasPersistedChatGptSubscription(configPath), apiKeyAuth: await hasPersistedOpenAiApiKey(configPath) };
 }
 /** The single local write boundary. CAS is checked by the caller BEFORE this runs;
  * credentials/model refs/routes are not rewritten. Incompatible Codex choice fails

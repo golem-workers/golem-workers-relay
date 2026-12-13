@@ -177,8 +177,14 @@ export async function executeAgentControl(input: Parameters<typeof executeAgentC
       if (configRevision(configText) !== input.action.managedRuntimeExpectedConfigRevision) throw new AgentControlError("CONFIG_CONFLICT", "Configuration changed since managed runtime preflight; prepare the selection again.");
     }
     if (["codex.auth.import", "codex.auth.sync", "codex.auth.set", "codex.auth.clear", "codex.login.start"].includes(input.action.kind)) await assertLegacyAuthMutationAllowed(input.configPath);
-    const context = await runtimeContext(input.configPath);
     const complete = (result: AgentControlResult): AgentControlResult => result.kind === "config.read" ? ({ ...result, managedRuntimePolicyVersion: 2, managedRuntimePolicy: policy, managedRuntimePolicyDigest: MANAGED_RUNTIME_SOURCE_SHA256 }) : result;
+    if (input.action.kind === "config.read") {
+      // Preserve read-only fence validation, but do not open a credential store
+      // unless this caller explicitly requested auth facts in readConfig.
+      await readModelFence(input.configPath, false);
+      return complete(await executeAgentControlUnfenced(input));
+    }
+    const context = await runtimeContext(input.configPath);
     if (input.action.kind === "managedRuntime.preflight") {
       const action = input.action;
       return withOwnerFenceLock(input.configPath, async () => {
@@ -642,9 +648,14 @@ async function sendStatusNudge(input: {
   return { kind: "chat.statusNudge", accepted: true, runId };
 }
 
+async function readConfigAuthContext(configPath: string) {
+  const { usesNativeAuthCli } = await import("./runtimeAuthWriter.js");
+  return await usesNativeAuthCli(configPath) ? runtimeContext(configPath) : readOfflineRuntimeAuth(configPath);
+}
+
 async function readConfig(configPath: string, gateway: GatewayLike, includeRuntimeAuthContext = false): Promise<AgentControlResult> {
   const { configText, config } = await readConfigFile(configPath);
-  const auth = includeRuntimeAuthContext ? readOfflineRuntimeAuth(configPath) : undefined;
+  const auth = includeRuntimeAuthContext ? await readConfigAuthContext(configPath) : undefined;
   let exitCapability = false;
   try { await assertRuntimeSubscriptionGuard(gateway, true); exitCapability = true; } catch { /* Old loaded plugins must not start pool exit. */ }
   return {

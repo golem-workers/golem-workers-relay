@@ -995,3 +995,5 @@ Uses only a temporary home, loopback gateway, synthetic report, real read tool a
 deterministic local model. It does not exercise a provider restore or Telegram.
 
 Cron inventory can carry the native account-unavailable auto-disable timestamp. Missing markers are not evidence of account retirement. Deploy the accepting backend before the emitting Relay.
+
+For OpenClaw agents with PostgreSQL state or agent storage, deploy the matching bundled CLI together with Relay. See [PostgreSQL credential and session handling](docs/postgres-runtime-auth.md) for deployment order and the isolated regression test.
