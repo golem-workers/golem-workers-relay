@@ -24,3 +24,33 @@ JSONL/sessions.json fallbacks in chatRunner, selfNudgeRunner and
 compactionNoticeScanner must not be used as evidence of absent history in
 centralized deployments. Exercise delivery with an actual attachment and a
 compaction notice before claiming parity for those features.
+
+## Subscription chat and rollout
+
+A successful pool write/readback is not proof that chat can read a session. The
+session preflight and settled usage read now enter OpenClaw through the bundled
+`golem-runtime-auth subscription-session` mode for PostgreSQL, including family
+overrides. Only the host selects the database; no DSN or credential is sent on
+the command line. The SQLite subprocess path is unchanged. Plain config reads
+do not launch a credential probe; explicitly requested PostgreSQL auth facts
+come from one fresh native read.
+
+Fresh snapshots install the CLI offline and verify its payload and install
+record during sealing. For an existing PG agent, preserve its config and
+session store, stop Gateway through its service owner, and use the native
+`openclaw plugins install --force --accept-capabilities /root/golem-workers-relay/tools/pg-auth-cli`
+with the reviewed package from this same release. Restart Gateway, verify plugin
+discovery in the managed environment, then activate the matching Relay.
+This is not a request to delete an uncertain credential receipt or overwrite a
+pending pool. Resolve membership conflicts with the platform's scoped recovery
+workflow, then confirm the exact applied revision and test an actual chat.
+
+Build with `npm run build`; regenerate the committed CLI after reader changes
+with `node scripts/build-pg-auth-cli.mjs`. On an isolated dev host with a
+PostgreSQL-capable OpenClaw, run `bash scripts/pg-auth-proof/run.sh`. It creates
+and removes its own loopback PostgreSQL container and synthetic state and
+requires physical PostgreSQL session tables. No real OAuth or model call is made.
+Run it again with `agent-postgres` for PostgreSQL agent sessions with SQLite
+shared state. The same test writes a synthetic v14 credential, rotates it to
+v15, verifies readback, checks an existing and a fresh session, reads a settled
+transcript without exposing its contents, and ensures removal blocks dispatch.

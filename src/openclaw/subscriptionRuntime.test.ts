@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ sdk: "" }));
 vi.mock("../agentControl/runtimeAuthWriter.js", () => ({
+  usesNativeAuthCli: () => Promise.resolve(false),
   resolveRuntimeAuthSdk: () => Promise.resolve(mock.sdk),
 }));
 import { readSubscriptionInventory } from "./subscriptionInventory.js";

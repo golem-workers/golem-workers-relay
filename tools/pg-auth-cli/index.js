@@ -1,5 +1,57 @@
 // Generated from runtimeAuthWriter; no runtime source evaluation.
-export default {id:"golem-runtime-auth",name:"Golem managed authentication",register(api){api.registerCli(({program})=>{program.command("golem-runtime-auth <mode>").action(async mode=>{if(typeof process.getuid!=="function" || process.getuid()!==0 || !process.env.OPENCLAW_STATE_DIR || !process.env.OPENCLAW_AGENT_DIR || !process.env.OPENCLAW_CONFIG_PATH)process.exit(2);if(mode==="reply"){
+export default {id:"golem-runtime-auth",name:"Golem managed authentication",register(api){api.registerCli(({program})=>{program.command("golem-runtime-auth <mode>").action(async mode=>{if(typeof process.getuid!=="function" || process.getuid()!==0 || !process.env.OPENCLAW_STATE_DIR || !process.env.OPENCLAW_AGENT_DIR || !process.env.OPENCLAW_CONFIG_PATH)process.exit(2);if(mode==="subscription-session"){
+
+let stage="input";
+try {
+ let raw=""; for await(const chunk of process.stdin) { if(raw.length+chunk.length>4194304)throw Error(); raw+=chunk; }
+ const input=JSON.parse(raw);
+ input.config=api.config; const auth=await import("openclaw/plugin-sdk/provider-auth"); const sdk=await import("openclaw/plugin-sdk/session-store-runtime");
+ const scope={agentId:"main",env:process.env,sessionKey:input.sessionKey,readConsistency:"latest"};
+ const read=()=>sdk.getSessionEntryAsync ? sdk.getSessionEntryAsync(scope) : sdk.getSessionEntry(scope);
+ stage="session-read"; let entry=await read(); let clearedAutoPin=false;
+ if(input.prepare) {
+  stage="auth-read"; const store=auth.ensureAuthProfileStoreAsync
+   ? await auth.ensureAuthProfileStoreAsync(process.env.OPENCLAW_AGENT_DIR,{readOnly:true,syncExternalCli:false,allowKeychainPrompt:false})
+   : auth.ensureAuthProfileStore(process.env.OPENCLAW_AGENT_DIR,{readOnly:true,syncExternalCli:false,allowKeychainPrompt:false});
+  const now=Date.now();
+  const model=entry?.modelOverride??entry?.model??String(input.config.agents?.defaults?.model?.primary??"").split("/").slice(1).join("/");
+  const blocked=id=>{
+   const stats=store.usageStats?.[id];
+   const otherModel=stats?.cooldownModel && stats.cooldownModel!==model && ["rate_limit","timeout"].includes(stats.cooldownReason);
+   return stats?.blockedUntil>now || stats?.disabledUntil>now || (!otherModel && stats?.cooldownUntil>now);
+  };
+  const eligible=input.pool.members.some(m=>m.enabled && store.profiles[m.profileId]?.type==="oauth" &&
+   ["openai","openai-codex"].includes(store.profiles[m.profileId]?.provider) && !blocked(m.profileId));
+  // OpenClaw can probe the least-cooled profile when all candidates are blocked.
+  // Pool policy deliberately refuses that probe instead of forwarding the request.
+  if(!eligible) { stage="all-exhausted"; throw new Error(); }
+  const id=entry?.authProfileOverride;
+  const member=input.pool.members.find(m=>m.profileId===id);
+  const managed=input.pool.managedProfileIds.includes(id);
+  if(entry?.authProfileOverrideSource==="auto" && managed && (!member?.enabled || !store.profiles[id] || blocked(id))) {
+   const expected=entry;
+   stage="session-patch"; await sdk.patchSessionEntry({...scope,preserveActivity:true,requireWriteSuccess:true,update:current=>
+    current.sessionId===expected.sessionId && current.authProfileOverride===id && current.authProfileOverrideSource==="auto"
+     ? {authProfileOverride:undefined,authProfileOverrideSource:undefined,authProfileOverrideCompactionCount:undefined} : null});
+   entry=await read(); clearedAutoPin=entry?.authProfileOverride!==id;
+  }
+ }
+ stage="transcript"; const events=!input.prepare && entry?.sessionId ? (await (await import("openclaw/plugin-sdk/session-transcript-runtime")).readSessionTranscriptEvents({...scope,sessionId:entry.sessionId,maxEventBytes:4194304})).map(row=>row.event??row) : [];
+ const rows=[];
+ for(const e of events) {
+  const m=e.message; const u=m?.usage;
+  if(m?.role!=="assistant" || !["openai","openai-codex","codex","codex-cli"].includes(m.provider) || !u || !e.id || u.usageReport?.state==="unavailable" || typeof u.totalTokens!=="number") continue;
+  rows.push({messageId:e.id,at:e.timestamp,model:m.model??"unknown",input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,
+   cacheRead:u.cacheRead??u.cacheReadTokens??0,cacheWrite:u.cacheWrite??u.cacheWriteTokens??0,total:u.totalTokens,stopReason:m.stopReason});
+ }
+ if(rows.length>2000) throw new Error("SUBSCRIPTION_TRANSCRIPT_LIMIT");
+ const profileId=input.pool.managedProfileIds.includes(entry?.authProfileOverride) ? entry.authProfileOverride : undefined;
+ console.log("SUBSCRIPTION_SNAPSHOT "+JSON.stringify({observedAtMs:Date.now(),sessionId:entry?.sessionId,profileId,source:entry?.authProfileOverrideSource,
+  activeRunId:entry?.activeWriterRunId,clearedAutoPin,revision:input.pool.revision,rows}));
+ return;
+} catch { console.log("SUBSCRIPTION_SNAPSHOT "+JSON.stringify({stage})); process.exit(1); }
+
+}if(mode==="reply"){
   let raw=""; for await(const chunk of process.stdin){raw+=chunk;if(raw.length>8192)throw Error("Invalid transcript selector");}
   const {sessionKey,runId,eventId}=JSON.parse(raw);
   if(typeof sessionKey!=="string"||!sessionKey.startsWith("agent:main:")||![runId,eventId].every(v=>typeof v==="string"&&v.length>0&&v.length<=512))throw Error("Invalid transcript selector");

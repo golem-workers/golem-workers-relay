@@ -17,18 +17,18 @@ function fixture(layout: "extensions" | "shared" | "projects" | "record" | "inde
   roots.push(root);
   const installs: Record<string, { installPath: string }> = {};
   const packages: Record<string, string> = { codex: "codex", whatsapp: "whatsapp", moonshot: "moonshot-provider", perplexity: "perplexity-plugin" };
-  for (const id of ["relay-channel", ...Object.keys(packages)]) {
-    const dir = id === "relay-channel" || layout === "extensions"
+  for (const id of ["golem-runtime-auth", "relay-channel", ...Object.keys(packages)]) {
+    const dir = id === "golem-runtime-auth" || id === "relay-channel" || layout === "extensions"
       ? join(root, "extensions", id)
       : layout === "record" || layout === "index" ? join(root, "custom", id)
       : join(root, "npm", ...(layout === "projects" ? ["projects", `openclaw-${id}-hash`] : []), "node_modules", "@openclaw", packages[id]);
     mkdirSync(join(dir, "dist"), { recursive: true });
     writeFileSync(join(dir, "openclaw.plugin.json"), JSON.stringify({ id: id === "whatsapp" ? whatsappId : id }));
-    writeFileSync(join(dir, "dist", "index.js"), "export {};\n");
+    writeFileSync(join(dir, id === "golem-runtime-auth" ? "index.js" : "dist/index.js"), "export {};\n");
     installs[id] = { installPath: dir };
   }
   writeFileSync(join(root, "openclaw.json"), JSON.stringify({
-    plugins: { ...(layout === "record" ? { installs } : {}), allow: ["telegram", "whatsapp", "moonshot", "perplexity", "browser"], entries: Object.fromEntries(["relay-channel", "whatsapp", "moonshot", "perplexity", "browser"].map(id => [id, { enabled: true }])) },
+    plugins: { ...(layout === "record" ? { installs } : {}), allow: ["golem-runtime-auth", "telegram", "whatsapp", "moonshot", "perplexity", "browser"], entries: Object.fromEntries(["relay-channel", "whatsapp", "moonshot", "perplexity", "browser"].map(id => [id, { enabled: true }])) },
     channels: { "relay-channel": { accounts: [{ id: "default" }] }, whatsapp: { enabled: true } },
   }));
   if (layout === "index") {
@@ -61,6 +61,7 @@ describe("snapshot config sealing across OpenClaw install layouts", () => {
       expect(config.plugins.entries[id]).toBeUndefined();
     }
     expect(config.plugins.allow).toContain("browser");
+    expect(config.plugins.allow).toContain("golem-runtime-auth");
     expect(config.plugins.entries.browser.enabled).toBe(true);
   });
   it("validates modern npm projects without restoring retired authored installs", () => {
