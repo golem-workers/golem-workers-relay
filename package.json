@@ -1,6 +1,6 @@
 {
   "name": "golem-workers-relay",
-  "version": "1.0.561",
+  "version": "1.0.563",
   "private": true,
   "type": "module",
   "engines": {
