@@ -278,6 +278,24 @@ export function readOfflineRuntimeAuth(configPath: string): RuntimeContext {
   type Row = Record<string, unknown>;
   const row = (value: unknown): Row => value && typeof value === "object" && !Array.isArray(value) ? value as Row : {};
   const root = path.dirname(configPath);
+  // Candidates beside the live file are not authority for plugin admission,
+  // state location or connection strings. Bootstrap the CLI with the live config.
+  const livePath = path.join(path.resolve(root), "openclaw.json");
+  if (fs.existsSync(livePath)) {
+    const database = row(row(JSON.parse(fs.readFileSync(livePath, "utf8"))).database);
+    if (["state", "agent"].some(family => (row(row(database.families)[family]).engine ?? database.engine) === "postgres")) {
+      const state = path.dirname(livePath);
+      const facts = process.getBuiltinModule("node:child_process").spawnSync("openclaw", ["golem-runtime-auth", "facts"], {
+        env: { ...process.env, OPENCLAW_CONFIG_PATH: livePath, OPENCLAW_STATE_DIR: state, OPENCLAW_AGENT_DIR: path.join(state, "agents/main/agent") },
+        stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 25_000, maxBuffer: 65536,
+      });
+      const lines = (facts.stdout ?? "").split(/\r?\n/).filter(line => line.startsWith("GOLEM_AUTH_FACTS:"));
+      const proof = lines.length === 1 && /^GOLEM_AUTH_FACTS:([01])([01])([01])$/.exec(lines[0]);
+      if (facts.error || facts.status !== 0 || !proof || (proof[3] === "1" && proof[2] !== "1"))
+        throw new Error("AUTH_NATIVE_FACTS_UNAVAILABLE");
+      return { subscriptionAuth: proof[1] === "1", apiKeyAuth: proof[2] === "1" };
+    }
+  }
   const sharedPath = path.join(root, "state/openclaw.sqlite");
   const agentPath = path.join(root, "agents/main/agent/openclaw-agent.sqlite");
   let shared = false;

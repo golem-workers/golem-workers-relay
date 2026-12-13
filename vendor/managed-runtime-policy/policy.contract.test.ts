@@ -281,3 +281,21 @@ it("keeps Astra 6.3 on Codex and preserves max reasoning in the generated remote
     models: { [ref]: { agentRuntime: { id: "codex" } } },
   });
 });
+
+it("reads PostgreSQL auth from the live CLI, never a stale JSON profile", async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { readOfflineRuntimeAuth } = await import("./policy.generated.js");
+  const root = mkdtempSync(join(tmpdir(), "pg-facts-")), old = process.env.PATH;
+  try {
+    process.env.PATH = root + ":" + old;
+    writeFileSync(join(root,"openclaw.json"), JSON.stringify({ database:{ families:{agent:{engine:"postgres"}} }}));
+    writeFileSync(join(root,"auth-profiles.json"), JSON.stringify({ profiles:{ stale:{provider:"openai",type:"api_key"} }}));
+    const cli = join(root,"openclaw"), candidate = join(root,"openclaw.json.managed-restore-candidate");
+    writeFileSync(cli, '#!/bin/sh\n[ "$1:$2" = "golem-runtime-auth:facts" ] && [ "$OPENCLAW_CONFIG_PATH" = "$OPENCLAW_STATE_DIR/openclaw.json" ] && echo GOLEM_AUTH_FACTS:100\n', {mode:0o700});
+    expect(readOfflineRuntimeAuth(candidate)).toEqual({subscriptionAuth:true,apiKeyAuth:false});
+    writeFileSync(cli, '#!/bin/sh\necho GOLEM_AUTH_FACTS:100; exit 1\n');
+    expect(() => readOfflineRuntimeAuth(candidate)).toThrow("AUTH_NATIVE_FACTS_UNAVAILABLE");
+  } finally { process.env.PATH = old; rmSync(root,{recursive:true,force:true}); }
+});
