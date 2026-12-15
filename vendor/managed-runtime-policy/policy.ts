@@ -89,6 +89,17 @@ export function createManagedRuntimePolicy(modelCatalog: ManagedModelCatalog = /
     const id = model.trim().toLowerCase().replace(/^(openai|codex|openai-codex)\//, "").replace(/-\d{4}-\d{2}-\d{2}$/, "");
     return modelCatalog.models[modelCatalog.aliases[id] ?? id];
   }
+  function supportsPersistentReasoning(ref: string): boolean {
+    return /^(openai|codex|openai-codex)\/[^/]+$/i.test(ref)
+      && catalogModel(ref)?.capabilities?.reasoningLevels?.includes("persistent") === true;
+  }
+  function supportsPersistentVersion(version: unknown): boolean {
+    if (typeof version !== "string") return false;
+    const match = /^(?:(?:OpenClaw|OC)\s+)?v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-\d+)?(?:\s+\([^)]+\))?$/i.exec(version.trim());
+    if (!match) return false;
+    const [, year, month, day] = match.map(Number);
+    return month >= 1 && month <= 12 && day >= 1 && day <= 31 && year * 10000 + month * 100 + day >= 20261210;
+  }
   function codexCompatibility(config: Row, ref: string, context: RuntimeContext = {}): { supported: boolean; reason?: string } {
     const info = route(config, ref, context);
     const deny = (reason: string) => ({ supported: false, reason });
@@ -268,7 +279,7 @@ export function createManagedRuntimePolicy(modelCatalog: ManagedModelCatalog = /
     }
     check(config, expected);
   }
-  return { modelCatalog, catalogModel, defaultPolicy, parsePolicy, assertPolicyServer, resolveAgentPolicy, acceptPolicy, policyFromEnvironment, hasPreparedApiKey, codexCompatibility, isSubscriptionRoute, expectedRuntime, ensureCatalogCompatibility, ensureSolCompatibility: ensureCatalogCompatibility, needsAuthContext, normalizeConfig, protectedRoute, assertRuntimeMetadata };
+  return { modelCatalog, catalogModel, supportsPersistentReasoning, supportsPersistentVersion, defaultPolicy, parsePolicy, assertPolicyServer, resolveAgentPolicy, acceptPolicy, policyFromEnvironment, hasPreparedApiKey, codexCompatibility, isSubscriptionRoute, expectedRuntime, ensureCatalogCompatibility, ensureSolCompatibility: ensureCatalogCompatibility, needsAuthContext, normalizeConfig, protectedRoute, assertRuntimeMetadata };
 }
 
 /** Read-only offline auth proof. Shared machine ownership excludes stale agent JSON. */

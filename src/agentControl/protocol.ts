@@ -17,8 +17,8 @@ const modelAssignmentPurposeSchema = z.enum([
   "musicGeneration",
   "pdf",
 ]);
-const thinkingDefaultSchema = z
-  .enum(["off", "minimal", "low", "medium", "high", "xhigh", "max", "adaptive"])
+export const thinkingLevelSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max", "adaptive", "persistent"]);
+const thinkingDefaultSchema = thinkingLevelSchema
   .nullable()
   .optional();
 const fastModeSchema = z.union([z.boolean(), z.literal("auto")]).nullable().optional();

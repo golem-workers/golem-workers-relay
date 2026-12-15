@@ -16,7 +16,7 @@ if (catalog.schemaVersion !== 1 || !catalog.models || !catalog.aliases) throw ne
 for (const [id, row] of Object.entries(catalog.models)) {
   if (!id.trim() || !['tokens', 'duration', 'video'].includes(row.pricing?.kind)) throw new Error('Invalid catalog pricing: ' + id);
   if (row.purposes && (!Array.isArray(row.purposes) || row.purposes.some(purpose => !['main','image','pdf','imageGeneration','videoGeneration','musicGeneration'].includes(purpose)))) throw new Error('Invalid model purposes: ' + id);
-  if (row.capabilities && (typeof row.capabilities.codex !== 'boolean' || typeof row.capabilities.reasoning !== 'boolean' || typeof row.capabilities.fastMode !== 'boolean' || !Array.isArray(row.capabilities.reasoningLevels) || row.capabilities.reasoningLevels.some(level => !['off','minimal','low','medium','high','xhigh','max','adaptive'].includes(level)))) throw new Error('Invalid catalog capabilities: ' + id);
+  if (row.capabilities && (typeof row.capabilities.codex !== 'boolean' || typeof row.capabilities.reasoning !== 'boolean' || typeof row.capabilities.fastMode !== 'boolean' || !Array.isArray(row.capabilities.reasoningLevels) || row.capabilities.reasoningLevels.some(level => !['off','minimal','low','medium','high','xhigh','max','adaptive','persistent'].includes(level)))) throw new Error('Invalid catalog capabilities: ' + id);
 }
 for (const target of Object.values(catalog.aliases)) if (!catalog.models[target]) throw new Error('Unknown catalog alias target');
 const marker = '/*__MODEL_CATALOG__*/ { schemaVersion: 1, models: {}, aliases: {} }';
@@ -26,7 +26,9 @@ if (!rawSource.includes(marker)) throw new Error('Model catalog embedding marker
 const runtimeCatalog = { schemaVersion: catalog.schemaVersion, aliases: catalog.aliases,
   models: Object.fromEntries(Object.entries(catalog.models).filter(([, row]) => row.capabilities?.codex || row.nativeDefinition).map(([id, row]) => [id, {
     pricing: row.nativeDefinition ? row.pricing : {},
-    ...(row.capabilities ? { capabilities: { codex: row.capabilities.codex } } : {}),
+    ...(row.capabilities ? { capabilities: { codex: row.capabilities.codex,
+      ...(row.capabilities.reasoningLevels.includes('persistent') ? { reasoningLevels: ['persistent'] } : {}),
+    } } : {}),
     ...(row.nativeDefinition ? { nativeDefinition: row.nativeDefinition } : {}),
   }])) };
 const source = rawSource.replace(marker, `JSON.parse(${JSON.stringify(JSON.stringify(runtimeCatalog))}) as ManagedModelCatalog`);

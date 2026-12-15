@@ -964,6 +964,8 @@ policy digest before retrying model selections; no fleet configuration is change
 merely by publishing this code.
 
 ### Shared OpenAI model catalog
+Persistent reasoning is opt-in for the main GPT-6.3 Astra route only. Relay checks the catalog and installed OpenClaw (2026.12.10 or later) before writing, even when the backend has a cached version. Codex must advertise Persistent. Roll out the matching backend policy digest with this relay.
+
 The backend owns `packages/managed-runtime-policy/src/openai-model-catalog.json`.
 Relay receives the exact catalog in `vendor/managed-runtime-policy/openai-model-catalog.json`
 via the policy distributor, never a separately maintained list. The catalog drives

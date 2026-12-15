@@ -1607,7 +1607,8 @@
           "medium",
           "high",
           "xhigh",
-          "max"
+          "max",
+          "persistent"
         ],
         "fastMode": true
       },
