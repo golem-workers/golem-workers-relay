@@ -273,12 +273,27 @@ it.each(["gpt-image-2", "gpt-realtime", "sora-2", "text-embedding-3-small", "gpt
   expect(engine.codexCompatibility(fixture(), "openai/" + model).supported).toBe(false);
 });
 
-it("keeps Astra 6.3 on Codex and preserves max reasoning in the generated remote policy", () => {
+it("limits persistent reasoning to supported OpenAI routes and stable OpenClaw builds", () => {
+  for (const provider of ["openai", "codex", "openai-codex"]) {
+    expect(engine.supportsPersistentReasoning(provider + "/gpt-6.3-astra")).toBe(true);
+  }
+  for (const model of ["openrouter/openai/gpt-6.3-astra", "openai/gpt-6.2-astra", "openai/gpt-6.3-astra-pro", "unknown/gpt-6.3-astra"]) {
+    expect(engine.supportsPersistentReasoning(model)).toBe(false);
+  }
+  for (const version of ["2026.12.10", "OpenClaw 2026.12.10 (0f68edc)", "2026.12.11-1", "2027.1.1"]) {
+    expect(engine.supportsPersistentVersion(version)).toBe(true);
+  }
+  for (const version of [null, "", "unknown", "2026.12.9", "2026.12.10-beta.1", "2026.11.30"]) {
+    expect(engine.supportsPersistentVersion(version)).toBe(false);
+  }
+});
+
+it.each(["max", "persistent"])("keeps Astra 6.3 on Codex and preserves %s reasoning in the generated remote policy", thinkingDefault => {
   const ref = "openai/gpt-6.3-astra";
-  const config = { auth: { profiles: { login: { provider: "openai", mode: "oauth" } } }, agents: { defaults: { model: { primary: ref, fallbacks: [] }, thinkingDefault: "max", models: { [ref]: {} } } } };
+  const config = { auth: { profiles: { login: { provider: "openai", mode: "oauth" } } }, agents: { defaults: { model: { primary: ref, fallbacks: [] }, thinkingDefault, models: { [ref]: {} } } } };
   runInNewContext(MANAGED_RUNTIME_FACTORY_SOURCE + "createManagedRuntimePolicy().normalizeConfig(config, policy);", { config, policy: codex, URL });
   expect(config.agents.defaults).toMatchObject({
-    model: { primary: ref, fallbacks: [] }, thinkingDefault: "max",
+    model: { primary: ref, fallbacks: [] }, thinkingDefault,
     models: { [ref]: { agentRuntime: { id: "codex" } } },
   });
 });

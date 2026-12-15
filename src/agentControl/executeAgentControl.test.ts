@@ -126,7 +126,7 @@ exit 1
   return logPath;
 }
 
-async function installFakeOpenclaw(input?: { fail?: boolean }) {
+async function installFakeOpenclaw(input?: { fail?: boolean; version?: string }) {
   const binDir = await fs.mkdtemp(path.join(os.tmpdir(), "gw-relay-openclaw-"));
   const scriptPath = path.join(binDir, "openclaw");
   const logPath = path.join(binDir, "calls.log");
@@ -137,6 +137,7 @@ async function installFakeOpenclaw(input?: { fail?: boolean }) {
     `#!/usr/bin/env bash
 set -eu
 printf '%s|%s\n' "$*" "\${OPENCLAW_CONFIG_PATH:-}" >> ${JSON.stringify(logPath)}
+if [ "$*" = "--version" ]; then echo ${JSON.stringify(input?.version ?? "unknown")}; exit 0; fi
 if [ "$*" != "config validate --json" ]; then
   printf 'unexpected arguments\n' >&2
   exit 2
@@ -1915,6 +1916,44 @@ describe("executeAgentControl model set", () => {
     });
     const config: unknown = JSON.parse(await fs.readFile(configPath, "utf8"));
     expect(config).toMatchObject({ models: { providers: { openai: { models: [{ api: "openai-chatgpt-responses" }] } } } });
+  });
+
+  it("checks the installed version on the whole-config OpenAI login path", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "gw-relay-persistent-"));
+    const configPath = path.join(dir, "openclaw.json");
+    await fs.writeFile(configPath, "{}");
+    const configText = JSON.stringify({ agents: { defaults: { model: { primary: "openai/gpt-6.3-astra" }, thinkingDefault: "persistent" } } });
+    const run = () => executeAgentControl({ action: { kind: "config.apply", configText }, configPath, gateway: noopGateway });
+    await installFakeOpenclaw({ version: "2026.12.9" });
+    await expect(run()).rejects.toMatchObject({ code: "MODEL_PERSISTENT_VERSION_REQUIRED" });
+    expect(await fs.readFile(configPath, "utf8")).toBe("{}");
+    await installFakeOpenclaw({ version: "2026.12.10" });
+    await expect(run()).resolves.toMatchObject({ kind: "config.apply", applied: true });
+    expect(JSON.parse(await fs.readFile(configPath, "utf8"))).toMatchObject({ agents: { defaults: { thinkingDefault: "persistent" } } });
+  });
+
+  it.each(["model.set", "modelAssignment.set"] as const)("gates persistent before writing and reads back %s", async kind => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "gw-relay-persistent-"));
+    const configPath = path.join(dir, "openclaw.json");
+    await installFakeSystemctl();
+    await fs.writeFile(configPath, "{}");
+    const model = "openai/gpt-6.3-astra";
+    const action = kind === "model.set"
+      ? { kind, model, fallbacks: [], thinkingDefault: "persistent" as const }
+      : { kind, purpose: "main" as const, primary: model, fallback: null, thinkingDefault: "persistent" as const };
+    const run = () => executeAgentControl({ action, configPath, gateway: noopGateway });
+    await installFakeOpenclaw({ version: "OpenClaw 2026.12.9" });
+    await expect(run()).rejects.toMatchObject({ code: "MODEL_PERSISTENT_VERSION_REQUIRED" });
+    expect(await fs.readFile(configPath, "utf8")).toBe("{}");
+    await installFakeOpenclaw({ version: "OpenClaw 2026.12.10 (0f68edc)" });
+    await expect(run()).resolves.toMatchObject({ kind, thinkingDefault: "persistent" });
+    const read = await executeAgentControl({ action: { kind: "modelAssignments.read" }, configPath, gateway: noopGateway });
+    if (read.kind !== "modelAssignments.read") throw new Error("Missing assignments");
+    expect(read.assignments.find(item => item.purpose === "main")?.thinkingDefault).toBe("persistent");
+    const other = { kind: "model.set" as const, model: "openai/gpt-6.2-astra", fallbacks: [] };
+    await expect(executeAgentControl({ action: { ...other, thinkingDefault: "persistent" }, configPath, gateway: noopGateway }))
+      .rejects.toMatchObject({ code: "MODEL_PERSISTENT_UNSUPPORTED" });
+    await expect(executeAgentControl({ action: other, configPath, gateway: noopGateway })).resolves.toMatchObject({ thinkingDefault: null });
   });
 
   it("writes thinkingDefault for reasoning-capable models", async () => {

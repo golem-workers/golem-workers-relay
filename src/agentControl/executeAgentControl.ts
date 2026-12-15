@@ -29,6 +29,7 @@ import JSON5 from "json5";
 import {
   type AgentControlAction,
   agentControlResultSchema,
+  thinkingLevelSchema,
   type AgentControlResult,
 } from "./protocol.js";
 import {
@@ -62,7 +63,6 @@ const CODEX_AUTH_REFRESH_TIMEOUT_MS = 120_000;
 // Gateway.request starts its RPC timer only after connecting. Bound cold-start
 // readiness too, so a dead Gateway cannot hold the auth transaction forever.
 const CODEX_AUTH_READY_AND_REFRESH_TIMEOUT_MS = 240_000;
-const VALID_THINKING_DEFAULTS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max", "adaptive"]);
 let codexAuthMutationQueue: Promise<void> = Promise.resolve();
 
 type GatewayLike = {
@@ -98,8 +98,8 @@ function readThinkingDefault(value: unknown): ModelSetThinkingDefault {
   if (typeof value !== "string") {
     return null;
   }
-  const normalized = value.trim();
-  return VALID_THINKING_DEFAULTS.has(normalized) ? (normalized as NonNullable<ModelSetThinkingDefault>) : null;
+  const result = thinkingLevelSchema.safeParse(value.trim());
+  return result.success ? result.data : null;
 }
 
 function readFastMode(value: unknown): ModelSetFastMode {
@@ -183,6 +183,11 @@ export async function executeAgentControl(input: Parameters<typeof executeAgentC
       // unless this caller explicitly requested auth facts in readConfig.
       await readModelFence(input.configPath, false);
       return complete(await executeAgentControlUnfenced(input));
+    }
+    const choice = input.action;
+    if ((choice.kind === "model.set" || choice.kind === "modelAssignment.set") && choice.thinkingDefault === "persistent") {
+      const model = choice.kind === "model.set" ? choice.model : choice.primary;
+      await checkPersistentReasoning(model, choice.kind === "model.set" ? "main" : choice.purpose);
     }
     const context = await runtimeContext(input.configPath);
     if (input.action.kind === "managedRuntime.preflight") {
@@ -722,6 +727,18 @@ async function readChannelsStatus(gateway: GatewayLike): Promise<AgentControlRes
   }
 }
 
+async function checkPersistentReasoning(model: unknown, purpose: ModelAssignmentPurpose) {
+  if (purpose !== "main" || typeof model !== "string" || !managedRuntime.supportsPersistentReasoning(model)) {
+    throw new AgentControlError("MODEL_PERSISTENT_UNSUPPORTED", "Persistent reasoning requires a supported OpenAI main model.");
+  }
+  // A stale backend version report must not cause an incompatible config write.
+  const version = await execFile("openclaw", ["--version"], { timeout: 10_000, maxBuffer: 64 * 1024 })
+    .then(result => result.stdout).catch(() => null);
+  if (!managedRuntime.supportsPersistentVersion(version)) {
+    throw new AgentControlError("MODEL_PERSISTENT_VERSION_REQUIRED", "Persistent reasoning requires OpenClaw 2026.12.10 or later.");
+  }
+}
+
 async function applyConfig(input: {
   configPath: string;
   configText: string;
@@ -730,6 +747,10 @@ async function applyConfig(input: {
 }): Promise<AgentControlResult> {
   const parsed = parseConfigText(input.configText);
   const defaults = ensureOptionalRecord(ensureOptionalRecord(parsed.agents)?.defaults);
+  if (defaults?.thinkingDefault === "persistent") {
+    const primary = typeof defaults.model === "string" ? defaults.model : ensureOptionalRecord(defaults.model)?.primary;
+    await checkPersistentReasoning(primary, "main");
+  }
   const requestedModels = ["model", "imageModel", "imageGenerationModel", "videoGenerationModel", "musicGenerationModel", "pdfModel"]
     .flatMap((key) => {
       const value = defaults?.[key];
@@ -1040,7 +1061,7 @@ async function setModel(input: {
   model: string;
   fallbacks: ModelSetFallbacks;
   contextTokens: number | null;
-  thinkingDefault?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "adaptive" | null;
+  thinkingDefault?: ModelSetThinkingDefault;
   fastMode?: boolean | "auto" | null;
 }): Promise<AgentControlResult> {
   const fallbacks = input.fallbacks
@@ -1066,7 +1087,7 @@ async function setModel(input: {
   delete defaultsCfg.contextTokens;
   if (typeof input.thinkingDefault === "string" && input.thinkingDefault.trim()) {
     defaultsCfg.thinkingDefault = input.thinkingDefault;
-  } else if (input.thinkingDefault === null) {
+  } else if (input.thinkingDefault === null || (defaultsCfg.thinkingDefault === "persistent" && !managedRuntime.supportsPersistentReasoning(input.model))) {
     delete defaultsCfg.thinkingDefault;
   }
   await applyNativePiModelCompatibility(nextConfig, input.configPath, [input.model, ...fallbacks]);
@@ -1247,7 +1268,7 @@ async function setModelAssignment(input: {
   primary: string;
   fallback: string | null;
   contextTokens: number | null;
-  thinkingDefault?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "adaptive" | null;
+  thinkingDefault?: ModelSetThinkingDefault;
   fastMode?: boolean | "auto" | null;
 }): Promise<AgentControlResult> {
   const { config } = await readConfigFile(input.configPath);
@@ -1271,7 +1292,7 @@ async function setModelAssignment(input: {
   delete defaultsCfg.contextTokens;
   if (input.purpose === "main" && typeof input.thinkingDefault === "string" && input.thinkingDefault.trim()) {
     defaultsCfg.thinkingDefault = input.thinkingDefault;
-  } else if (input.purpose === "main" && input.thinkingDefault === null) {
+  } else if (input.purpose === "main" && (input.thinkingDefault === null || (defaultsCfg.thinkingDefault === "persistent" && !managedRuntime.supportsPersistentReasoning(input.primary)))) {
     delete defaultsCfg.thinkingDefault;
   }
   await applyNativePiModelCompatibility(nextConfig, input.configPath, [input.primary, input.fallback ?? ""]);
