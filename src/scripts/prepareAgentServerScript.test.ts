@@ -63,9 +63,11 @@ describe("prepare-agent-server snapshot preparation", () => {
     const script = readFileSync(prepareAgentServerScriptPath, "utf8");
 
     expect(script).toContain('if [[ -n "${OPENCLAW_CODEX_PLUGIN_SPEC:-}" ]]');
+    expect(script).toContain('CODEX_PLUGIN_NPM_SPEC="${OPENCLAW_CODEX_PLUGIN_SPEC}"');
     expect(script).toContain("resolve-openclaw-codex-plugin-version.mjs");
+    expect(script).not.toContain('CODEX_PLUGIN_NPM_SPEC="@openclaw/codex@');
     expect(script).toContain(
-      'CODEX_PLUGIN_NPM_SPEC="@openclaw/codex@${CODEX_PLUGIN_VERSION}"',
+      'CODEX_PLUGIN_NPM_SPEC="npm:@openclaw/codex@${CODEX_PLUGIN_VERSION}"',
     );
     expect(script).not.toContain(
       'CODEX_PLUGIN_NPM_SPEC="@openclaw/codex@${OPENCLAW_INSTALLED_VERSION}"',
