@@ -947,7 +947,7 @@ NPM_COMPANIONS
       node "${RELAY_REPO_DIR}/scripts/resolve-openclaw-codex-plugin-version.mjs" \
         "${OPENCLAW_INSTALLED_VERSION}"
     )"
-    CODEX_PLUGIN_NPM_SPEC="@openclaw/codex@${CODEX_PLUGIN_VERSION}"
+    CODEX_PLUGIN_NPM_SPEC="npm:@openclaw/codex@${CODEX_PLUGIN_VERSION}"
   fi
   echo "Using compatible Codex plugin: ${CODEX_PLUGIN_NPM_SPEC}"
   if [[ -n "${OPENCLAW_WHATSAPP_PLUGIN_SPEC}" ]]; then
