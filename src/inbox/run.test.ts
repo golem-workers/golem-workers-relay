@@ -60,3 +60,12 @@ it("fails closed on scope expansion, wrong correlation, or a missing local desti
     )("hello", "one"),
   ).rejects.toThrow();
 });
+it("allows a late correlated maintenance answer without a second turn", async () => {
+  const f = fixture();
+  const run = sessionRunner({ url: "ws://localhost" }, "agent:main:checker-maintenance", f.connect);
+  await expect(run("audit", "one")).resolves.toBe("report: 37");
+  expect(f.request).toHaveBeenCalledExactlyOnceWith(
+    "agent", expect.objectContaining({ timeout: 600, deliver: false }),
+    { timeoutMs: 615000, waitForFinal: true },
+  );
+});

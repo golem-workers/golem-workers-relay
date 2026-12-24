@@ -22,6 +22,7 @@ export function sessionRunner(
 ) {
   return async (text: string, messageId: string): Promise<string> => {
     const sessionKey = session.parse(configuredKey);
+    const budget = sessionKey === "agent:main:checker-maintenance" ? 600 : 90;
     const client = connect({
       ...auth,
       role: "operator",
@@ -46,9 +47,9 @@ export function sessionRunner(
           message: text,
           deliver: false,
           idempotencyKey: runId,
-          timeout: 90,
+          timeout: budget,
         },
-        { timeoutMs: 105000, waitForFinal: true },
+        { timeoutMs: budget * 1000 + 15000, waitForFinal: true },
       );
       const reply = z
         .object({
