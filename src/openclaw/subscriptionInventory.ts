@@ -11,6 +11,8 @@ import { subscriptionSnapshotSchema } from './subscriptionRuntime.js';
 
 export const subscriptionInventorySchema = z.array(z.object({
   sessionKey: z.string(), snapshot: subscriptionSnapshotSchema,
+  partial: z.boolean().optional(),
+  scannedThrough: z.number().int().nonnegative().safe().optional(),
 })).max(500);
 export type SubscriptionInventory = z.infer<typeof subscriptionInventorySchema>;
 
@@ -22,35 +24,46 @@ try {
  const input=JSON.parse(raw);const sdk=await import(process.argv[1]);
  const {setRuntimeConfigSnapshot}=await import(process.argv[2]);setRuntimeConfigSnapshot(input.config);
  const ids=new Set(['main',...(input.config.agents?.list??[]).map(a=>a.id).filter(id=>typeof id==='string'&&/^[a-zA-Z0-9_-]+$/.test(id))]);
- const result=[];let listed=0,totalRows=0;
+ const {createHash}=await import('node:crypto');
+ const seen=new Set(input.observedEventIds??[]);
+ const result=[];let eligible=0,totalRows=0;
  for(const agentId of ids){
   const scope={agentId,env:process.env,readConsistency:'latest'};
-  const entries=await sdk.listSessionEntriesAsync(scope);listed+=entries.length;if(listed>500)throw Error();
+  const entries=await sdk.listSessionEntriesAsync(scope);
   for(const {sessionKey,entry} of entries){
+   if(totalRows===2000)break;
    if(!entry?.sessionId||entry.activeWriterRunId)continue;
    const sinceMs=Math.max(input.sinceMs,input.after?.["session:"+entry.sessionId]??input.sinceMs);
    if(entry.updatedAt<sinceMs)continue;
+   if(++eligible>500)throw Error();
    const events=await sdk.loadTranscriptEvents({...scope,sessionKey,sessionId:entry.sessionId});
    const after=await sdk.getSessionEntryAsync({...scope,sessionKey});
    if(!after||after.activeWriterRunId||after.sessionId!==entry.sessionId||after.updatedAt!==entry.updatedAt)continue;
-   const rows=[];
-   for(const e of events){
+   // Prefer recent activity while working through the backlog. A partial page
+   // never advances the timestamp cursor. Durable message IDs handle ties and restarts.
+   const rows=[];let partial=false,scannedThrough=sinceMs;
+   for(let i=events.length-1;i>=0;i--){
+    const e=events[i];
     const m=e.message,u=m?.usage;
     if(m?.role!=='assistant'||!['openai','openai-codex','codex','codex-cli'].includes(m.provider)||!u||!e.id||u.usageReport?.state==='unavailable'||typeof u.totalTokens!=='number'||Date.parse(e.timestamp)<sinceMs)continue;
+    scannedThrough=Math.max(scannedThrough,Date.parse(e.timestamp));
+    const key=createHash('sha256').update(entry.sessionId+'\0'+e.id).digest('hex');
+    if(seen.has(key))continue;
+    if(totalRows+rows.length>=2000){partial=true;break;}
     rows.push({messageId:e.id,at:e.timestamp,model:m.model??'unknown',input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,cacheRead:u.cacheRead??u.cacheReadTokens??0,cacheWrite:u.cacheWrite??u.cacheWriteTokens??0,total:u.totalTokens,stopReason:m.stopReason});
    }
-   totalRows+=rows.length;if(totalRows>2000)throw Error();
-   if(rows.length)result.push({sessionKey,snapshot:{observedAtMs:Date.now(),sessionId:entry.sessionId,clearedAutoPin:false,revision:input.revision,rows}});
+   totalRows+=rows.length;rows.reverse();
+   if(rows.length||scannedThrough>sinceMs)result.push({sessionKey,partial,scannedThrough,snapshot:{observedAtMs:Date.now(),sessionId:entry.sessionId,clearedAutoPin:false,revision:input.revision,rows}});
   }
  }
- console.log('SUBSCRIPTION_INVENTORY '+JSON.stringify(result));process.exit(0);
+ process.stdout.write('SUBSCRIPTION_INVENTORY '+JSON.stringify(result)+'\n',()=>process.exit(0));
 }catch{process.exit(1);}
 `;
 
 /** Settled transcripts since collector activation, including non-Relay entry points.
  * This is message observation, never dispatch-attempt or account proof. */
 export async function readSubscriptionInventory(input: {
-  sinceMs: number; configPath?: string; after?: Record<string, number>;
+  sinceMs: number; configPath?: string; after?: Record<string, number>; observedEventIds?: string[];
 }): Promise<SubscriptionInventory> {
   const configPath = input.configPath ?? resolveOpenclawConfigPath();
   const pool = await readSubscriptionPoolState(configPath);

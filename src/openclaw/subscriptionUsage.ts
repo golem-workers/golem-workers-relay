@@ -173,8 +173,8 @@ export function createSubscriptionUsageCollector(opts: {
   async function observeSettledSessions() {
     const s = await load();
     const sinceMs = Date.parse(s.observingSince);
-    const snapshots = await inventory({ sinceMs, after: s.sessionCursors });
-    for (const { sessionKey, snapshot } of snapshots) {
+    const snapshots = await inventory({ sinceMs, after: s.sessionCursors, observedEventIds: s.observedEventIds });
+    for (const { sessionKey, snapshot, partial, scannedThrough } of snapshots) {
       if (!snapshot.sessionId || snapshot.activeRunId || s.pending.some(p => p.sessionKey === sessionKey)) continue;
       const events = snapshot.rows.filter(r => Date.parse(r.at) >= sinceMs).map(r => ({
         eventId: hash(`${snapshot.sessionId}\0${r.messageId}`),
@@ -188,8 +188,9 @@ export function createSubscriptionUsageCollector(opts: {
       await append(events);
       // Advance only after a complete settled inventory, never from a newer
       // Relay window that could otherwise skip earlier unseen native messages.
-      if (events.length) s.sessionCursors[`session:${snapshot.sessionId}`] = Math.max(
+      if (!partial && (events.length || scannedThrough !== undefined)) s.sessionCursors[`session:${snapshot.sessionId}`] = Math.max(
         s.sessionCursors[`session:${snapshot.sessionId}`] ?? sinceMs,
+        scannedThrough ?? sinceMs,
         ...events.map(event => Date.parse(event.at)),
       );
     }

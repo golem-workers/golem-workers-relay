@@ -774,10 +774,14 @@ The stable `(sessionId, messageId)` key is shared with Relay windows and retaine
 after delivery/restart. A durable per-session scan cursor advances only after a
 complete settled inventory, never from a newer Relay window; the inclusive time
 boundary and immutable IDs preserve equal-timestamp messages. The inventory
-requestId is an observation correlation, not a provider request ID. Inventory fails explicitly above 500 listed sessions or
-2000 eligible messages per scan; the durable observer retains at most 200000 IDs.
+requestId is an observation correlation, not a provider request ID. The 500-session read budget applies after skipping old or active sessions.
+Each scan returns at most 2000 unseen messages, tail first within a session. Partial
+pages retain the prior cursor; subsequent scans skip durable IDs, including timestamp ties.
+The durable observer retains at most 200000 IDs.
 No truncation/reclassification or model request is used to repair these limits.
-Reader failure still permits already-journaled Relay events to drain. This adds
+Reader failure still permits already-journaled Relay events to drain. A failed
+subscription flush sets lastSubscriptionError but does not suppress the independent
+agent-level usage report. This adds
 observation only, not a native-entry-point fallback guard or exact attempt billing.
 
 Pool activation additionally requires a live loaded owned-channel guard on the

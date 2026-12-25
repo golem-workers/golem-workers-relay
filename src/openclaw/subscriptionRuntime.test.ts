@@ -7,6 +7,7 @@ vi.mock("../agentControl/runtimeAuthWriter.js", () => ({
   usesNativeAuthCli: () => Promise.resolve(false),
   resolveRuntimeAuthSdk: () => Promise.resolve(mock.sdk),
 }));
+import { createSubscriptionUsageCollector, type SubscriptionUsageEvent } from "./subscriptionUsage.js";
 import { readSubscriptionInventory } from "./subscriptionInventory.js";
 import { readSubscriptionRuntime } from "./subscriptionRuntime.js";
 let root: string;
@@ -250,8 +251,44 @@ it("uses a per-session cursor so delivered history does not permanently saturate
     export async function getSessionEntryAsync(){return entry;}
     export async function loadTranscriptEvents(){return Array.from({length:2001},(_,i)=>({id:'m-'+i,timestamp:new Date(${now}-((i===2000)?0:60000)).toISOString(),message:{role:'assistant',provider:'openai',model:'test',usage:{input:1,output:1,totalTokens:2}}}));}
   `);
-  await expect(readSubscriptionInventory({configPath,sinceMs:now-120000})).rejects.toThrow("SUBSCRIPTION_INVENTORY_READ_FAILED");
+  const page = await readSubscriptionInventory({configPath,sinceMs:now-120000});
+  expect(page[0].partial).toBe(true);
+  expect(page[0].snapshot.rows).toHaveLength(2000);
   const next = await readSubscriptionInventory({configPath,sinceMs:now-120000,after:{'session:long-lived':now-1000}});
   expect(next[0].snapshot.rows).toMatchObject([{messageId:'m-2000',total:2}]);
   expect(next[0].snapshot.rows).toHaveLength(1);
+});
+
+it("pages a large settled session after excluding old entries and survives a restart at a tied boundary", async () => {
+  const now = Date.now();
+  await fs.writeFile(path.join(root, "session.mjs"), `
+    const entry={sessionId:'busy-history',updatedAt:${now},authProfileOverride:'not-proof'};
+    export async function listSessionEntriesAsync(){return [
+      ...Array.from({length:706},(_,i)=>({sessionKey:'old'+i,entry:{sessionId:'old'+i,updatedAt:1}})),
+      {sessionKey:'agent:main:telegram:group',entry}
+    ];}
+    export async function getSessionEntryAsync(){return entry;}
+    export async function loadTranscriptEvents(){return Array.from({length:4001},(_,i)=>({
+      id:'m-'+i,timestamp:new Date(${now}-(i<2?1000:0)).toISOString(),
+      message:{role:'assistant',provider:'openai',model:'test',usage:{input:1,output:1,totalTokens:2}}
+    }));}
+  `);
+  const statePath = path.join(root, 'outbox');
+  await fs.writeFile(statePath, JSON.stringify({
+    version: 1, pending: [], events: [], observingSince: new Date(now - 10000).toISOString(),
+  }));
+  const received: SubscriptionUsageEvent[] = [];
+  const collector = () => createSubscriptionUsageCollector({
+    statePath,
+    inventory: input => readSubscriptionInventory({ ...input, configPath }),
+    backend: { submitSubscriptionUsageEvents: ({events}) => { received.push(...events); return Promise.resolve({}); } },
+  });
+  for (const count of [2000, 4000, 4001, 4001]) {
+    await collector().flush();
+    expect(received).toHaveLength(count);
+    const saved = JSON.parse(await fs.readFile(statePath,'utf8')) as { sessionCursors: Record<string,number> };
+    expect(saved.sessionCursors['session:busy-history']).toBe(count < 4001 ? undefined : now);
+  }
+  expect(new Set(received.map(e => e.eventId)).size).toBe(4001);
+  expect(received.every(e => e.basis === 'UNKNOWN' && !e.profileId)).toBe(true);
 });
