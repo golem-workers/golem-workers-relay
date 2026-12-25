@@ -1,3 +1,4 @@
+import { matchSubscriptionWindow, readSubscriptionWindows } from "./subscriptionWindows.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -170,25 +171,48 @@ export function createSubscriptionUsageCollector(opts: {
       seen.add(event.eventId); s.events.push(event); s.observedEventIds.push(event.eventId);
     }
   }
+  async function appendRequest(p: Pending, after: SubscriptionSnapshot, succeeded: boolean, restarted = false) {
+    const events = deriveSubscriptionUsage(p, after, succeeded, restarted);
+    if (!after.rows.some(r => r.windowKey)) return append(events);
+    // Let settled inventory own mirrored rows with a plugin observation, even
+    // on recovery. A ChatRunner UNKNOWN (multiple steps) or a later session pin
+    // must not win the immutable message ID before agent_end publishes.
+    const windows = await readSubscriptionWindows(path.dirname(file));
+    const native = new Set(after.rows.filter(r => r.windowKey && windows.has(r.windowKey)).map(r => r.messageId));
+    await append(events.filter(event => !native.has(event.messageId)));
+  }
   async function observeSettledSessions() {
     const s = await load();
     const sinceMs = Date.parse(s.observingSince);
     const snapshots = await inventory({ sinceMs, after: s.sessionCursors, observedEventIds: s.observedEventIds });
+    const windows = await readSubscriptionWindows(path.dirname(file));
     for (const { sessionKey, snapshot, partial, scannedThrough } of snapshots) {
       if (!snapshot.sessionId || snapshot.activeRunId || s.pending.some(p => p.sessionKey === sessionKey)) continue;
-      const events = snapshot.rows.filter(r => Date.parse(r.at) >= sinceMs).map(r => ({
-        eventId: hash(`${snapshot.sessionId}\0${r.messageId}`),
-        sessionId: snapshot.sessionId!, sessionKeyHash: hash(sessionKey),
-        requestId: hash(`transcript-observation\0${snapshot.sessionId}\0${r.messageId}`),
-        messageId: r.messageId, basis: "UNKNOWN" as const, reason: "SETTLED_TRANSCRIPT_NO_DISPATCH_PROOF",
-        startedAt: r.at, completedAt: new Date(snapshot.observedAtMs).toISOString(),
-        at: r.at, model: r.model, input: r.input, output: r.output,
-        cacheRead: r.cacheRead, cacheWrite: r.cacheWrite, total: r.total,
-      }));
+      const events: SubscriptionUsageEvent[] = [];
+      let deferred = false;
+      for (const r of snapshot.rows) {
+        if (Date.parse(r.at) < sinceMs) continue;
+        const window = matchSubscriptionWindow(windows, r, Date.now());
+        if (window === "defer") {
+          deferred = true;
+          continue;
+        }
+        events.push({
+          eventId: hash(`${snapshot.sessionId}\0${r.messageId}`),
+          sessionId: snapshot.sessionId, sessionKeyHash: hash(sessionKey), messageId: r.messageId,
+          ...(window ?? {
+            requestId: hash(`transcript-observation\0${snapshot.sessionId}\0${r.messageId}`),
+            basis: "UNKNOWN" as const, reason: "SETTLED_TRANSCRIPT_NO_DISPATCH_PROOF",
+            startedAt: r.at, completedAt: new Date(snapshot.observedAtMs).toISOString(),
+          }),
+          at: r.at, model: r.model, input: r.input, output: r.output,
+          cacheRead: r.cacheRead, cacheWrite: r.cacheWrite, total: r.total,
+        });
+      }
       await append(events);
       // Advance only after a complete settled inventory, never from a newer
       // Relay window that could otherwise skip earlier unseen native messages.
-      if (!partial && (events.length || scannedThrough !== undefined)) s.sessionCursors[`session:${snapshot.sessionId}`] = Math.max(
+      if (!deferred && !partial && (events.length || scannedThrough !== undefined)) s.sessionCursors[`session:${snapshot.sessionId}`] = Math.max(
         s.sessionCursors[`session:${snapshot.sessionId}`] ?? sinceMs,
         scannedThrough ?? sinceMs,
         ...events.map(event => Date.parse(event.at)),
@@ -202,7 +226,7 @@ export function createSubscriptionUsageCollector(opts: {
     for (const p of [...s.pending]) {
       const after = await read({ sessionKey: p.sessionKey });
       if (!after) continue;
-      await append(deriveSubscriptionUsage(p, after, false, true));
+      await appendRequest(p, after, false, true);
       s.pending = s.pending.filter((x) => x.id !== p.id);
     }
     await save();
@@ -238,7 +262,7 @@ export function createSubscriptionUsageCollector(opts: {
         if (!p) return;
         const after = await read({ sessionKey: p.sessionKey });
         if (!after) return;
-        await append(deriveSubscriptionUsage(p, after, succeeded));
+        await appendRequest(p, after, succeeded);
         s.pending = s.pending.filter((x) => x.id !== id);
         await save();
       });

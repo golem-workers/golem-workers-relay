@@ -37,11 +37,19 @@ try {
   }
  }
  stage="transcript"; const events=!input.prepare && entry?.sessionId ? (await (await import("openclaw/plugin-sdk/session-transcript-runtime")).readSessionTranscriptEvents({...scope,sessionId:entry.sessionId,maxEventBytes:4194304})).map(row=>row.event??row) : [];
+
+ const {createHash}=await import('node:crypto');
+ function mirrorKey(sessionId,m){
+   const run=m.__openclaw;
+   return m.provider==='openai'&&run?.mirrorOrigin==='codex-app-server'&&typeof run.runId==='string'&&run.runId
+     ? createHash('sha256').update(sessionId+'\0'+run.runId).digest('hex') : undefined;
+ }
+
  const rows=[];
  for(const e of events) {
   const m=e.message; const u=m?.usage;
   if(m?.role!=="assistant" || !["openai","openai-codex","codex","codex-cli"].includes(m.provider) || !u || !e.id || u.usageReport?.state==="unavailable" || typeof u.totalTokens!=="number") continue;
-  rows.push({messageId:e.id,at:e.timestamp,model:m.model??"unknown",input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,
+  rows.push({windowKey:mirrorKey(entry.sessionId,m),messageId:e.id,at:e.timestamp,model:m.model??"unknown",input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,
    cacheRead:u.cacheRead??u.cacheReadTokens??0,cacheWrite:u.cacheWrite??u.cacheWriteTokens??0,total:u.totalTokens,stopReason:m.stopReason});
  }
  if(rows.length>2000) throw new Error("SUBSCRIPTION_TRANSCRIPT_LIMIT");

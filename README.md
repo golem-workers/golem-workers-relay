@@ -764,8 +764,11 @@ With authorization usage enabled and a managed subscription pool present, the
 collector also reads settled transcripts through the unchanged public session SDK.
 Configured agents (including persisted native/channel/cron/nested/external sessions)
 are enumerated read-only; active or concurrently changed entries are deferred.
-These additional assistant messages are always UNKNOWN: a current session pin is
-not dispatch-account proof. Observation starts when the durable outbox is first
+With the matching channel plugin, native Codex messages can carry SESSION_WINDOW
+evidence from the actual run, including tool steps. The collector never uses the
+current pin at scan time or pool membership to label a message. Without a verified
+window these messages remain UNKNOWN. See [the v1 window contract](docs/openai-subscription-pool.md#native-codex-windows-v1).
+Observation starts when the durable outbox is first
 created/upgraded, not at the beginning of pre-existing history. Resets/deletions
 before a scan, unconfigured agents, calls without persisted usage, and provider
 retry attempts without separate transcript messages remain outside coverage.

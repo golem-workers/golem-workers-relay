@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { resolveOpenclawConfigPath } from '../common/utils/paths.js';
 import { resolveRuntimeAuthSdk } from '../agentControl/runtimeAuthWriter.js';
 import { readSubscriptionPoolState } from '../agentControl/subscriptionPoolManager.js';
-import { subscriptionSnapshotSchema } from './subscriptionRuntime.js';
+import { mirrorKeyReader, subscriptionSnapshotSchema } from './subscriptionRuntime.js';
 
 export const subscriptionInventorySchema = z.array(z.object({
   sessionKey: z.string(), snapshot: subscriptionSnapshotSchema,
@@ -24,7 +24,7 @@ try {
  const input=JSON.parse(raw);const sdk=await import(process.argv[1]);
  const {setRuntimeConfigSnapshot}=await import(process.argv[2]);setRuntimeConfigSnapshot(input.config);
  const ids=new Set(['main',...(input.config.agents?.list??[]).map(a=>a.id).filter(id=>typeof id==='string'&&/^[a-zA-Z0-9_-]+$/.test(id))]);
- const {createHash}=await import('node:crypto');
+${mirrorKeyReader}
  const seen=new Set(input.observedEventIds??[]);
  const result=[];let eligible=0,totalRows=0;
  for(const agentId of ids){
@@ -50,7 +50,7 @@ try {
     const key=createHash('sha256').update(entry.sessionId+'\0'+e.id).digest('hex');
     if(seen.has(key))continue;
     if(totalRows+rows.length>=2000){partial=true;break;}
-    rows.push({messageId:e.id,at:e.timestamp,model:m.model??'unknown',input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,cacheRead:u.cacheRead??u.cacheReadTokens??0,cacheWrite:u.cacheWrite??u.cacheWriteTokens??0,total:u.totalTokens,stopReason:m.stopReason});
+    rows.push({windowKey:mirrorKey(entry.sessionId,m),messageId:e.id,at:e.timestamp,model:m.model??'unknown',input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,cacheRead:u.cacheRead??u.cacheReadTokens??0,cacheWrite:u.cacheWrite??u.cacheWriteTokens??0,total:u.totalTokens,stopReason:m.stopReason});
    }
    totalRows+=rows.length;rows.reverse();
    if(rows.length||scannedThrough>sinceMs)result.push({sessionKey,partial,scannedThrough,snapshot:{observedAtMs:Date.now(),sessionId:entry.sessionId,clearedAutoPin:false,revision:input.revision,rows}});

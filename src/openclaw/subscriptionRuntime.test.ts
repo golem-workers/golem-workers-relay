@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { setSubscriptionObservationEnabled } from "./subscriptionWindows.js";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -291,4 +293,74 @@ it("pages a large settled session after excluding old entries and survives a res
   }
   expect(new Set(received.map(e => e.eventId)).size).toBe(4001);
   expect(received.every(e => e.basis === 'UNKNOWN' && !e.profileId)).toBe(true);
+});
+
+it("joins only Codex mirror run IDs, keeps A/B tool steps separate and retries unfinished rows across restart", async () => {
+  const statePath = path.join(root, "usage.json");
+  const file = path.join(root, "golem-subscription-windows-v1.json");
+  await setSubscriptionObservationEnabled(true, root);
+  expect(await fs.readFile(file + ".enabled", "utf8")).toBe("1");
+  const now = Date.now(), startedAtMs = now - 60_000, completedAtMs = now - 40_000;
+  const key = (run: string) => createHash("sha256").update("same-session\0" + run).digest("hex");
+  await fs.writeFile(statePath, JSON.stringify({
+    version: 1, observingSince: new Date(startedAtMs - 1000).toISOString(), pending: [], events: [],
+  }));
+  function record(run: string, profileId: string) {
+    return { key: key(run), startedAtMs, completedAtMs, revision: 1, status: "settled", profileId, model: "test" };
+  }
+  const windows = [record("private-a", a), record("private-b", b)];
+  await fs.writeFile(file, JSON.stringify([...windows, { key: key("private-c"), startedAtMs, status: "pending" }]));
+  await fs.writeFile(path.join(root, "session.mjs"), `
+    const entry = { sessionId:"same-session", updatedAt:${now}, authProfileOverride:"${b}" };
+    export async function listSessionEntriesAsync(){return [{sessionKey:'agent:main:telegram:group:test',entry}];}
+    export async function getSessionEntryAsync(){return entry;}
+    export async function loadTranscriptEvents() {
+      const row = (id,runId,totalTokens,extra={},ms=${now}-50000) => ({
+        id,timestamp:new Date(ms).toISOString(),message:{
+          role:'assistant',provider:'openai',model:'test',content:'private prompt',
+          __openclaw:{mirrorOrigin:'codex-app-server',runId},usage:{totalTokens},...extra
+        }
+      });
+      return [
+        row('early','private-a',1,{},${startedAtMs}-1),
+        row('tool','private-a',10,{stopReason:'toolUse'}),
+        row('answer','private-a',20),row('other','private-b',50),row('later','private-c',60),
+        row('unbound','none',2),row('wrong-model','private-b',3,{model:'other'}),
+        row('forged','private-b',4,{__openclaw:{runId:'private-b'},runId:'private-b'}),
+        row('late','private-b',5,{},${completedAtMs}+1)
+      ];
+    }`);
+  const calls: SubscriptionUsageEvent[] = [];
+  const collector = () => createSubscriptionUsageCollector({
+    statePath, backend: { submitSubscriptionUsageEvents(body) { calls.push(...body.events); return Promise.resolve(); } },
+    inventory: input => readSubscriptionInventory({ ...input, configPath }),
+  });
+  await collector().flush();
+  expect(calls.filter(e => e.profileId === a).map(e => e.total)).toEqual([10, 20]);
+  expect(calls.filter(e => e.profileId === b).map(e => e.total)).toEqual([50]);
+  expect(calls.filter(e => e.basis === "UNKNOWN").map(e => e.total)).toEqual([1, 2, 3, 4, 5]);
+  expect(calls[1]).toMatchObject({ basis: "SESSION_WINDOW", requestId: key("private-a") });
+  expect(JSON.stringify(calls)).not.toMatch(/private|windowKey|sessionKey":|__openclaw/);
+  expect(JSON.parse(await fs.readFile(statePath, "utf8"))).toMatchObject({ sessionCursors: {} });
+  await fs.writeFile(file, JSON.stringify([...windows, record("private-c", a)]));
+  await collector().flush();
+  await collector().flush();
+  expect(calls.at(-1)).toMatchObject({ profileId: a, messageId: "later", total: 60 });
+  expect(calls).toHaveLength(9);
+  expect(new Set(calls.map(e => e.eventId)).size).toBe(9);
+  await setSubscriptionObservationEnabled(false, root);
+  await expect(fs.stat(file + ".enabled")).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("does not commit UNKNOWN on a corrupt or conflicting native receipt journal", async () => {
+  const statePath = path.join(root, "usage.json");
+  const file = path.join(root, "golem-subscription-windows-v1.json");
+  const pending = { key: "a".repeat(64), status: "pending", startedAtMs: Date.now() };
+  const submitSubscriptionUsageEvents = vi.fn();
+  const c = createSubscriptionUsageCollector({ statePath, backend: { submitSubscriptionUsageEvents }, inventory: () => Promise.resolve([]) });
+  for (const data of ["{", JSON.stringify([pending,pending]), JSON.stringify([{...pending, profileId:a}])]) {
+    await fs.writeFile(file, data);
+    await expect(c.flush()).rejects.toThrow("SUBSCRIPTION_WINDOWS_READ_FAILED");
+  }
+  expect(submitSubscriptionUsageEvents).not.toHaveBeenCalled();
 });
