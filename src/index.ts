@@ -1,3 +1,4 @@
+import { setSubscriptionObservationEnabled } from "./openclaw/subscriptionWindows.js";
 import { readCompleteLifecycleSessionSnapshot } from "./agentLifecycle/sessionSnapshot.js";
 import { createPluginUpdateScheduler } from "./relayChannel/pluginUpdateScheduler.js";
 import { createSubscriptionUsageCollector } from "./openclaw/subscriptionUsage.js";
@@ -355,6 +356,9 @@ async function main(): Promise<void> {
   nodePairingAutoApprover.start();
   execApprovalAutoApprover = createExecApprovalAutoApprover({ gateway });
   execApprovalAutoApprover.start();
+  await setSubscriptionObservationEnabled(cfg.authorizationUsage.enabled).catch(() => {
+    logger.warn("Could not synchronize native subscription observation policy");
+  });
   const subscriptionUsage = cfg.authorizationUsage.enabled
     ? createSubscriptionUsageCollector({ backend })
     : undefined;

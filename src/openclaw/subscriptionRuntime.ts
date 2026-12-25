@@ -21,6 +21,7 @@ export const subscriptionSnapshotSchema = z.object({
     .array(
       z.object({
         messageId: z.string(),
+        windowKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
         at: z.string().datetime(),
         model: z.string(),
         input: counter,
@@ -34,6 +35,17 @@ export const subscriptionSnapshotSchema = z.object({
     .max(2000),
 });
 export type SubscriptionSnapshot = z.infer<typeof subscriptionSnapshotSchema>;
+
+// Shared by the standalone inventory and both ChatRunner snapshot readers.
+// Only host-owned Codex mirror metadata, never run IDs from message content.
+export const mirrorKeyReader = String.raw`
+ const {createHash}=await import('node:crypto');
+ function mirrorKey(sessionId,m){
+   const run=m.__openclaw;
+   return m.provider==='openai'&&run?.mirrorOrigin==='codex-app-server'&&typeof run.runId==='string'&&run.runId
+     ? createHash('sha256').update(sessionId+'\0'+run.runId).digest('hex') : undefined;
+ }
+`;
 
 // Isolate runtime caches. Only whitelisted metadata crosses stdout; never auth/config.
 // Emit fixed programs at build time; a request cannot supply code or SDK paths.
@@ -79,11 +91,12 @@ try {
  stage="transcript"; const events=!input.prepare && entry?.sessionId ? ${native
     ? '(await (await import("openclaw/plugin-sdk/session-transcript-runtime")).readSessionTranscriptEvents({...scope,sessionId:entry.sessionId,maxEventBytes:4194304})).map(row=>row.event??row)'
     : 'sdk.loadTranscriptEventsSync({...scope,sessionId:entry.sessionId})'} : [];
+${mirrorKeyReader}
  const rows=[];
  for(const e of events) {
   const m=e.message; const u=m?.usage;
   if(m?.role!=="assistant" || !["openai","openai-codex","codex","codex-cli"].includes(m.provider) || !u || !e.id || u.usageReport?.state==="unavailable" || typeof u.totalTokens!=="number") continue;
-  rows.push({messageId:e.id,at:e.timestamp,model:m.model??"unknown",input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,
+  rows.push({windowKey:mirrorKey(entry.sessionId,m),messageId:e.id,at:e.timestamp,model:m.model??"unknown",input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,
    cacheRead:u.cacheRead??u.cacheReadTokens??0,cacheWrite:u.cacheWrite??u.cacheWriteTokens??0,total:u.totalTokens,stopReason:m.stopReason});
  }
  if(rows.length>2000) throw new Error("SUBSCRIPTION_TRANSCRIPT_LIMIT");
