@@ -4,13 +4,13 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-const mock = vi.hoisted(() => ({ sdk: "" }));
+const mock = vi.hoisted(() => ({ sdk: "", native: false }));
 vi.mock("../agentControl/runtimeAuthWriter.js", () => ({
-  usesNativeAuthCli: () => Promise.resolve(false),
+  usesNativeAuthCli: () => Promise.resolve(mock.native),
   resolveRuntimeAuthSdk: () => Promise.resolve(mock.sdk),
 }));
 import { createSubscriptionUsageCollector, type SubscriptionUsageEvent } from "./subscriptionUsage.js";
-import { readSubscriptionInventory } from "./subscriptionInventory.js";
+import { readSubscriptionInventory, subscriptionInventoryProgram } from "./subscriptionInventory.js";
 import { readSubscriptionRuntime } from "./subscriptionRuntime.js";
 let root: string;
 let configPath: string;
@@ -363,4 +363,32 @@ it("does not commit UNKNOWN on a corrupt or conflicting native receipt journal",
     await expect(c.flush()).rejects.toThrow("SUBSCRIPTION_WINDOWS_READ_FAILED");
   }
   expect(submitSubscriptionUsageEvents).not.toHaveBeenCalled();
+});
+it("uses the host-owned PostgreSQL session store without exporting trajectories or passing database config", async () => {
+  const saved = process.env.PATH;
+  const now = Date.now();
+  await fs.writeFile(configPath, JSON.stringify({ database: { engine: "postgres", postgres: { connection: "private-db" } } }));
+  await fs.writeFile(path.join(root, "package.json"), JSON.stringify({ name: "openclaw", type: "module", exports: {
+    "./plugin-sdk/session-store-runtime": "./session.mjs",
+  } }));
+  await fs.writeFile(path.join(root, "session.mjs"), `
+    const entry={sessionId:"same",updatedAt:${now}};
+    export async function listSessionEntriesAsync(){return [{sessionKey:'agent:main:telegram:direct:probe',entry}];}
+    export async function getSessionEntryAsync(){return entry;}
+    export async function loadTranscriptEvents(){return [{id:'probe',timestamp:new Date(${now}).toISOString(),
+      message:{role:'assistant',provider:'openai',model:'test',usage:{totalTokens:15},__openclaw:{mirrorOrigin:'codex-app-server',runId:'probe-run'}}}];}
+  `);
+  await fs.writeFile(path.join(root, "openclaw"), `#!${process.execPath}
+    if(process.argv.slice(2).join(' ')!=='golem-runtime-auth subscription-inventory'||!process.env.OPENCLAW_AGENT_DIR)process.exit(2);
+    const api={config:{}};
+    async function run(){${subscriptionInventoryProgram(true).replace("const input=JSON.parse(raw);", "const input=JSON.parse(raw);if(input.config||raw.includes('private-db'))throw Error();")}}
+    await run();
+  `, { mode: 0o700 });
+  try {
+    mock.native = true;
+    process.env.PATH = root + path.delimiter + saved;
+    const result = await readSubscriptionInventory({ configPath, sinceMs: now - 1000 });
+    expect(result[0].snapshot.rows[0]).toMatchObject({ messageId: "probe", total: 15,
+      windowKey: createHash("sha256").update("same\0probe-run").digest("hex") });
+  } finally { mock.native = false; process.env.PATH = saved; }
 });

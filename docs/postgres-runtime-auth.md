@@ -54,3 +54,10 @@ Run it again with `agent-postgres` for PostgreSQL agent sessions with SQLite
 shared state. The same test writes a synthetic v14 credential, rotates it to
 v15, verifies readback, checks an existing and a fresh session, reads a settled
 transcript without exposing its contents, and ensures removal blocks dispatch.
+
+Settled subscription inventory additionally requires the matching bundled
+`golem-runtime-auth subscription-inventory` mode. It uses the CLI's admitted
+configuration and the public async session and transcript APIs. The Relay
+passes scan bounds, deduplication IDs and pool revision, not a connection
+string or a runtime snapshot. A standalone Node snapshot cannot open a
+PostgreSQL agent store. Upgrade the CLI package before the Relay.

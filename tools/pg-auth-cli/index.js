@@ -59,6 +59,58 @@ try {
  return;
 } catch { console.log("SUBSCRIPTION_SNAPSHOT "+JSON.stringify({stage})); process.exit(1); }
 
+}if(mode==="subscription-inventory"){
+
+try {
+ let raw='';for await(const chunk of process.stdin){raw+=chunk;if(raw.length>16777216)throw Error();}
+ const input=JSON.parse(raw);
+ input.config=api.config;const sdk=await import("openclaw/plugin-sdk/session-store-runtime");
+ const ids=new Set(['main',...(input.config.agents?.list??[]).map(a=>a.id).filter(id=>typeof id==='string'&&/^[a-zA-Z0-9_-]+$/.test(id))]);
+
+ const {createHash}=await import('node:crypto');
+ function mirrorKey(sessionId,m){
+   const run=m.__openclaw;
+   return m.provider==='openai'&&run?.mirrorOrigin==='codex-app-server'&&typeof run.runId==='string'&&run.runId
+     ? createHash('sha256').update(sessionId+'\0'+run.runId).digest('hex') : undefined;
+ }
+
+ const seen=new Set(input.observedEventIds??[]);
+ const result=[];let eligible=0,totalRows=0;
+ for(const agentId of ids){
+  const scope={agentId,env:process.env,readConsistency:'latest'};
+  const entries=await sdk.listSessionEntriesAsync(scope);
+  for(const {sessionKey,entry} of entries){
+   if(totalRows===2000)break;
+   if(!entry?.sessionId||entry.activeWriterRunId)continue;
+   const sinceMs=Math.max(input.sinceMs,input.after?.["session:"+entry.sessionId]??input.sinceMs);
+   if(entry.updatedAt<sinceMs)continue;
+   if(++eligible>500)throw Error();
+   // readSessionTranscriptEvents is a bounded trajectory export on newer PG
+   // hosts. The session-store SDK reads usage rows without that export cap.
+   const events=await sdk.loadTranscriptEvents({...scope,sessionKey,sessionId:entry.sessionId});
+   const after=await sdk.getSessionEntryAsync({...scope,sessionKey});
+   if(!after||after.activeWriterRunId||after.sessionId!==entry.sessionId||after.updatedAt!==entry.updatedAt)continue;
+   // Prefer recent activity while working through the backlog. A partial page
+   // never advances the timestamp cursor. Durable message IDs handle ties and restarts.
+   const rows=[];let partial=false,scannedThrough=sinceMs;
+   for(let i=events.length-1;i>=0;i--){
+    const e=events[i];
+    const m=e.message,u=m?.usage;
+    if(m?.role!=='assistant'||!['openai','openai-codex','codex','codex-cli'].includes(m.provider)||!u||!e.id||u.usageReport?.state==='unavailable'||typeof u.totalTokens!=='number'||Date.parse(e.timestamp)<sinceMs)continue;
+    scannedThrough=Math.max(scannedThrough,Date.parse(e.timestamp));
+    const key=createHash('sha256').update(entry.sessionId+'\0'+e.id).digest('hex');
+    if(seen.has(key))continue;
+    if(totalRows+rows.length>=2000){partial=true;break;}
+    rows.push({windowKey:mirrorKey(entry.sessionId,m),messageId:e.id,at:e.timestamp,model:m.model??'unknown',input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,cacheRead:u.cacheRead??u.cacheReadTokens??0,cacheWrite:u.cacheWrite??u.cacheWriteTokens??0,total:u.totalTokens,stopReason:m.stopReason});
+   }
+   totalRows+=rows.length;rows.reverse();
+   if(rows.length||scannedThrough>sinceMs)result.push({sessionKey,partial,scannedThrough,snapshot:{observedAtMs:Date.now(),sessionId:entry.sessionId,clearedAutoPin:false,revision:input.revision,rows}});
+  }
+ }
+ await new Promise(resolve=>process.stdout.write('SUBSCRIPTION_INVENTORY '+JSON.stringify(result)+'\n',resolve));
+ return;
+}catch{process.exit(1);}
+
 }if(mode==="reply"){
   let raw=""; for await(const chunk of process.stdin){raw+=chunk;if(raw.length>8192)throw Error("Invalid transcript selector");}
   const {sessionKey,runId,eventId}=JSON.parse(raw);

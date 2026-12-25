@@ -1007,3 +1007,9 @@ deterministic local model. It does not exercise a provider restore or Telegram.
 Cron inventory can carry the native account-unavailable auto-disable timestamp. Missing markers are not evidence of account retirement. Deploy the accepting backend before the emitting Relay.
 
 For OpenClaw agents with PostgreSQL state or agent storage, deploy the matching bundled CLI together with Relay. See [PostgreSQL credential and session handling](docs/postgres-runtime-auth.md) for deployment order and the isolated regression test.
+
+For existing PostgreSQL agents, deploy the matching local
+[`golem-runtime-auth` CLI](docs/postgres-runtime-auth.md) **before** activating
+this Relay. An older copy under the OpenClaw extensions directory is not
+updated by replacing the Relay tree. The inventory uses the host's public
+session-store read API, not the size-limited trajectory export.

@@ -1,9 +1,12 @@
 import fs from 'node:fs/promises';
 import {nativeAuthPluginPrograms} from '../dist/agentControl/runtimeAuthWriter.js';
+import {subscriptionInventoryProgram} from '../dist/openclaw/subscriptionInventory.js';
 import {subscriptionReaderProgram} from '../dist/openclaw/subscriptionRuntime.js';
 const p=await nativeAuthPluginPrograms();
 const src=`// Generated from runtimeAuthWriter; no runtime source evaluation.\nexport default {id:"golem-runtime-auth",name:"Golem managed authentication",register(api){api.registerCli(({program})=>{program.command("golem-runtime-auth <mode>").action(async mode=>{if(typeof process.getuid!=="function" || process.getuid()!==0 || !process.env.OPENCLAW_STATE_DIR || !process.env.OPENCLAW_AGENT_DIR || !process.env.OPENCLAW_CONFIG_PATH)process.exit(2);if(mode==="subscription-session"){
 ${subscriptionReaderProgram(true)}
+}if(mode==="subscription-inventory"){
+${subscriptionInventoryProgram(true)}
 }if(mode==="reply"){
   let raw=""; for await(const chunk of process.stdin){raw+=chunk;if(raw.length>8192)throw Error("Invalid transcript selector");}
   const {sessionKey,runId,eventId}=JSON.parse(raw);
