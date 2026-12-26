@@ -24,6 +24,10 @@ const view = z.object({
     .passthrough(),
   state: z.object({
     autoDisabled: z.object({ reason: z.string(), atMs: z.number() }).nullish(),
+    lastErrorReason: z.string().nullish(),
+    runningAtMs: z.number().nullish(),
+    lastRunAtMs: z.number().nullish(),
+    lastDurationMs: z.number().nullish(),
     lastError: z.string().optional(),
     lastRunStatus: z.string().optional(),
     nextRunAtMs: z.number().nullish(),
@@ -44,21 +48,37 @@ export async function restoreRetiredCron(
   const get = async () =>
     view.parse(await gateway.request("cron.get", { id: a.jobId }));
   const old = await get();
+  const pin = old.payload.model?.match(
+    /^openai\/[\w.-]+@(openai:golem-[\w-]+)$/,
+  )?.[1];
+  const quota =
+    old.enabled &&
+    pin &&
+    !old.reauthorizationRequired &&
+    !old.state.autoDisabled &&
+    old.state.runningAtMs == null &&
+    old.state.lastRunStatus === "error" &&
+    old.state.lastErrorReason === "rate_limit" &&
+    old.state.lastRunAtMs != null &&
+    old.state.lastDurationMs != null &&
+    old.state.lastRunAtMs + old.state.lastDurationMs === old.updatedAtMs &&
+    (old.state.nextRunAtMs ?? 0) > Date.now() + 30000;
   if (
     old.id !== a.jobId ||
     old.configRevision !== a.expectedRevision ||
     old.createdAtMs !== a.createdAtMs ||
-    old.enabled ||
     old.deleteAfterRun ||
     !["cron", "every"].includes(old.schedule.kind) ||
     old.updatedAtMs !== a.disabledAtMs ||
-    old.state.autoDisabled?.atMs !== a.disabledAtMs ||
-    (old.state.autoDisabled.reason !== "account-unavailable" &&
-      !(
-        old.state.autoDisabled.reason === "consecutive-failures" &&
-        old.state.lastRunStatus === "error" &&
-        isRetiredBindingError(old.state.lastError)
-      ))
+    (!quota &&
+      (old.enabled ||
+        old.state.autoDisabled?.atMs !== a.disabledAtMs ||
+        (old.state.autoDisabled.reason !== "account-unavailable" &&
+          !(
+            old.state.autoDisabled.reason === "consecutive-failures" &&
+            old.state.lastRunStatus === "error" &&
+            isRetiredBindingError(old.state.lastError)
+          ))))
   )
     return result("unchanged");
   if (old.payload.kind !== "agentTurn")
@@ -84,7 +104,13 @@ export async function restoreRetiredCron(
   )
     throw Error("CRON_RESTORE_ASSIGNMENT_CHANGED");
   let model: string | undefined;
-  if (legacy) {
+  if (
+    quota &&
+    (target === pin ||
+      pool.members.some((m) => m.enabled && m.profileId === pin))
+  )
+    return result("unchanged");
+  if (legacy || quota) {
     let ref = old.payload.model;
     if (!ref && old.sessionTarget === "isolated") {
       const roster = z
@@ -112,7 +138,7 @@ export async function restoreRetiredCron(
     id: a.jobId,
     expectedConfigRevision: old.configRevision,
     patch: {
-      enabled: true,
+      ...(quota ? {} : { enabled: true }),
       ...(model ? { payload: { kind: "agentTurn", model } } : {}),
     },
   });

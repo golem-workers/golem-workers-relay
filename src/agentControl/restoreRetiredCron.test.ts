@@ -208,3 +208,56 @@ describe("restore an account-retired job", () => {
     ).rejects.toThrow("READBACK_FAILED");
   });
 });
+
+it("replaces a removed quota pin without toggling or running the job", async () => {
+  const job = {
+    ...old,
+    enabled: true,
+    reauthorizationRequired: false,
+    state: {
+      lastErrorReason: "rate_limit",
+      lastRunStatus: "error",
+      lastRunAtMs: 15,
+      lastDurationMs: 5,
+      nextRunAtMs: Date.now() + 60000,
+    },
+  };
+  const payload = { ...job.payload, model: "openai/model@openai:golem-new" };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(job)
+    .mockResolvedValueOnce({})
+    .mockResolvedValue({ ...job, payload });
+  const gw = {
+    request,
+    getHello: () => ({ server: { version: "2026.12.10" } }),
+  };
+  const member = {
+    enabled: true,
+    accountId: "new",
+    profileId: "openai:golem-new",
+    credentialVersion: 3,
+  };
+  pool.mockResolvedValue({ phase: "applied", revision: 4, members: [member] });
+  expect((await restoreRetiredCron(action, "unused", gw)).status).toBe(
+    "restored",
+  );
+  expect(request.mock.calls[1]).toEqual([
+    "cron.update",
+    {
+      id: "job",
+      expectedConfigRevision: "rev",
+      patch: { payload: { kind: "agentTurn", model: payload.model } },
+    },
+  ]);
+  request.mockClear().mockResolvedValue(job);
+  pool.mockResolvedValue({
+    phase: "applied",
+    revision: 4,
+    members: [member, { enabled: true, profileId: "openai:golem-old" }],
+  });
+  expect((await restoreRetiredCron(action, "unused", gw)).status).toBe(
+    "unchanged",
+  );
+  expect(request).toHaveBeenCalledTimes(1);
+});
