@@ -73,9 +73,19 @@ it.each([undefined, ""])(
       "agent",
       expect.objectContaining({
         sessionKey: "agent:main:inbox",
+        timeout: 600,
         deliver: false,
       }),
       expect.anything(),
     );
   },
 );
+it("allows a late correlated maintenance answer without a second turn", async () => {
+  const f = fixture();
+  const run = sessionRunner({ url: "ws://localhost" }, "agent:main:checker-maintenance", f.connect);
+  await expect(run("audit", "one")).resolves.toBe("report: 37");
+  expect(f.request).toHaveBeenCalledExactlyOnceWith(
+    "agent", expect.objectContaining({ timeout: 600, deliver: false }),
+    { timeoutMs: 615000, waitForFinal: true },
+  );
+});

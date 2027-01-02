@@ -11,7 +11,8 @@ import { __testing as githubAuthTesting } from "./githubAuth.js";
 import { executeAgentControl } from "./executeAgentControl.js";
 import type { AgentControlAction, CodexAuthBundle } from "./protocol.js";
 
-vi.mock("./runtimeAuthWriter.js", async () => ({
+vi.mock(import("./runtimeAuthWriter.js"), async (importOriginal) => ({
+  ...await importOriginal(),
   writeRuntimeAuth: (await import("./__tests__/runtimeAuthWriter.fixture.js")).legacyRuntimeAuthWriter,
 }));
 

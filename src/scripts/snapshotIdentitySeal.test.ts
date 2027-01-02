@@ -21,10 +21,10 @@ import json, pathlib, sqlite3
 s = root / '.openclaw'
 (s / 'state').mkdir(parents=True)
 records = {}
-for name in ('codex', 'whatsapp', 'moonshot', 'perplexity', 'relay-channel'):
+for name in ('golem-runtime-auth', 'codex', 'whatsapp', 'moonshot', 'perplexity', 'relay-channel'):
     directory = s / 'extensions' / name
     (directory / 'dist').mkdir(parents=True)
-    (directory / 'dist/index.js').write_text('export {};')
+    (directory / ('index.js' if name == 'golem-runtime-auth' else 'dist/index.js')).write_text('export {};')
     (directory / 'openclaw.plugin.json').write_text(json.dumps({'id': name}))
     records[name] = {'source': 'npm', 'installPath': str(directory), 'spec': name + '@1.0.0', 'integrity': 'sha512-provenance'}
 config = {'gateway': {'auth': {'mode': 'token', 'token': secret, 'password': secret}}, 'plugins': {'installs': records}}

@@ -1,3 +1,4 @@
+import { isRetiredBindingError } from "./retiredBinding.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { CronExpressionParser } from "cron-parser";
@@ -187,6 +188,7 @@ function buildOpenclawEntry(value: unknown, observedAt: Date): CronInventoryEntr
     description: readRedactedString(job.description, 2_000),
     enabled: job.enabled === true,
     deleteAfterRun: job.deleteAfterRun === true,
+    ...(typeof job.configRevision === "string" && /^sha256:[A-Za-z0-9_-]{43}$/.test(job.configRevision) ? {configRevision: job.configRevision}: {}),
     agentId: null,
     sessionKey: null,
     createdAtMs: readNonnegativeInteger(job.createdAtMs) ?? 0,
@@ -300,9 +302,13 @@ function sanitizeFailureAlert(value: unknown) {
   };
 }
 
-function sanitizeRuntime(value: unknown) {
+function sanitizeRuntime(value: unknown): NonNullable<CronInventoryEntry["openclawJob"]>["state"] {
   const state = asRecord(value);
+  const marker = asRecord(state.autoDisabled);
+  const atMs = readNonnegativeInteger(marker.atMs);
   return {
+    ...((marker.reason === "account-unavailable" || (marker.reason === "consecutive-failures" && state.lastRunStatus === "error" && isRetiredBindingError(state.lastError))) && atMs !== null
+      ? { autoDisabled: { reason: marker.reason, atMs } } : {}),
     nextRunAtMs: readNonnegativeInteger(state.nextRunAtMs),
     runningAtMs: readNonnegativeInteger(state.runningAtMs),
     lastRunAtMs: readNonnegativeInteger(state.lastRunAtMs),

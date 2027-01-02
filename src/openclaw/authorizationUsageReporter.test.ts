@@ -148,6 +148,25 @@ describe("authorization usage reporter", () => {
     expect(reporter.getState()).toMatchObject({ lastAssigned: true, lastError: null });
   });
 
+  it("reports the independent agent window when the subscription inventory fails", async () => {
+    const submitAuthorizationUsage = vi.fn().mockResolvedValue({ accepted: true, assigned: false });
+    const reporter = createAuthorizationUsageReporter({
+      enabled: true, intervalMs: 300000, lookbackDays: 30,
+      flushSubscriptionUsage: vi.fn().mockRejectedValueOnce(new Error("reader failed")).mockResolvedValue(undefined),
+      gateway: {
+        getUsageStatus: vi.fn().mockResolvedValue({}),
+        getSessionsUsage: vi.fn().mockResolvedValue({ aggregates: { byProvider: [{ provider: "openai", totalTokens: 55 }] } }),
+      },
+      backend: { submitAuthorizationUsage },
+    });
+    await reporter.run();
+    const submitted = submitAuthorizationUsage.mock.calls[0][0] as { body: RelayAuthorizationUsageRequest };
+    expect(submitted.body.rolling24h?.totalTokens).toBe(55);
+    expect(reporter.getState()).toMatchObject({ lastAssigned: false, lastError: null, lastSubscriptionError: "SUBSCRIPTION_USAGE_FLUSH_FAILED" });
+    await reporter.run();
+    expect(reporter.getState().lastSubscriptionError).toBeNull();
+  });
+
   it("waits for a fresh usage cache before submitting telemetry", async () => {
     vi.useFakeTimers();
     try {

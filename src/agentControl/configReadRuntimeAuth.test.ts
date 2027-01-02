@@ -48,3 +48,25 @@ it("protocol preserves the optional request flag and rejects nonboolean proof", 
   expect(agentControlActionSchema.parse({ kind: "config.read", includeRuntimeAuthContext: true })).toMatchObject({ includeRuntimeAuthContext: true });
   expect(agentControlResultSchema.safeParse({ kind: "config.read", config: {}, configText: "{}", runtimeAuthContext: { version: 1, subscriptionAuth: "guess", apiKeyAuth: false } }).success).toBe(false);
 });
+
+it("avoids a native process for inventory, but requires fresh PG authority for requested auth facts", async () => {
+  const input = await fixture();
+  await fs.writeFile(input.configPath, JSON.stringify({ database: { families: { agent: { engine: "postgres" } } } }));
+  const bin = path.join(input.root, "bin");
+  await fs.mkdir(bin);
+  await fs.writeFile(path.join(bin, "openclaw"), '#!/bin/sh\n[ "$1:$2" = golem-runtime-auth:facts ] || exit 2\necho called >> "$OPENCLAW_STATE_DIR/calls"\ncat "$OPENCLAW_STATE_DIR/fixture-facts"\n', {mode:0o700});
+  const oldPath = process.env.PATH;
+  process.env.PATH = bin + path.delimiter + oldPath;
+  try {
+    await executeAgentControl({ ...input, action: { kind: "config.read" } });
+    await expect(fs.stat(path.join(input.root,"calls"))).rejects.toMatchObject({code:"ENOENT"});
+    for (const [facts, subscriptionAuth, apiKeyAuth] of [["100",true,false], ["011",false,true]] as const) {
+      await fs.writeFile(path.join(input.root,"fixture-facts"), "GOLEM_AUTH_FACTS:"+facts+"\n");
+      const r = await executeAgentControl({ ...input, action: {kind:"config.read",includeRuntimeAuthContext:true} });
+      expect(r).toHaveProperty("runtimeAuthContext", {version:1,subscriptionAuth,apiKeyAuth});
+    }
+    expect(await fs.readFile(path.join(input.root,"calls"),"utf8")).toBe("called\ncalled\n");
+    await fs.rm(path.join(input.root,"fixture-facts"));
+    await expect(executeAgentControl({ ...input, action:{kind:"config.read",includeRuntimeAuthContext:true} })).rejects.toThrow();
+  } finally { if (oldPath === undefined) delete process.env.PATH; else process.env.PATH = oldPath; }
+});

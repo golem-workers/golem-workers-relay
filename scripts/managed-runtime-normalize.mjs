@@ -1,5 +1,5 @@
 // Data is embedded by the distributor, including in self-contained remote consumers.
-function createManagedRuntimePolicy(modelCatalog = JSON.parse("{\"schemaVersion\":1,\"aliases\":{\"gpt-5-chat-latest\":\"gpt-5\",\"gpt-5-codex\":\"gpt-5\",\"gpt-5.1-chat-latest\":\"gpt-5.1\",\"gpt-5.1-codex\":\"gpt-5.1\",\"gpt-5.1-codex-max\":\"gpt-5.1\",\"gpt-5.1-codex-mini\":\"gpt-5-mini\",\"gpt-5.2-chat-latest\":\"gpt-5.2\",\"gpt-5.2-codex\":\"gpt-5.2\",\"gpt-5.3-chat-latest\":\"gpt-5.3\",\"gpt-5.3-codex\":\"gpt-5.3\",\"gpt-realtime-1.5\":\"gpt-realtime\"},\"models\":{\"gpt-4-turbo\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-4.1\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-4.1-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-4.1-nano\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5-nano\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5-search-api\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.1\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.2\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.2-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.3\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.4\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.4-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.4-nano\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.4-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.5\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.5-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.6-luna\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.6-terra\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.6-sol\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6-astra\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6-sol\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6-luna\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6.1-sol\":{\"pricing\":{\"kind\":\"tokens\",\"text\":{\"inputUsdPer1M\":2,\"cachedInputUsdPer1M\":0.1,\"cacheWriteInputUsdPer1M\":2.5,\"outputUsdPer1M\":10},\"longContext\":{\"inputTokenThreshold\":272000,\"inputMultiplier\":2,\"outputMultiplier\":1.5}},\"capabilities\":{\"codex\":true},\"nativeDefinition\":{\"name\":\"GPT-6.1-Sol\",\"reasoning\":true,\"input\":[\"text\",\"image\"],\"contextWindow\":272000}},\"gpt-6.1-terra\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6.2-astra\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6.2-sol\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o1\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o1-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o3\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o3-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o3-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o4-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o3-deep-research\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o4-mini-deep-research\":{\"pricing\":{},\"capabilities\":{\"codex\":true}}}}")) {
+function createManagedRuntimePolicy(modelCatalog = JSON.parse("{\"schemaVersion\":1,\"aliases\":{\"gpt-5-chat-latest\":\"gpt-5\",\"gpt-5-codex\":\"gpt-5\",\"gpt-5.1-chat-latest\":\"gpt-5.1\",\"gpt-5.1-codex\":\"gpt-5.1\",\"gpt-5.1-codex-max\":\"gpt-5.1\",\"gpt-5.1-codex-mini\":\"gpt-5-mini\",\"gpt-5.2-chat-latest\":\"gpt-5.2\",\"gpt-5.2-codex\":\"gpt-5.2\",\"gpt-5.3-chat-latest\":\"gpt-5.3\",\"gpt-5.3-codex\":\"gpt-5.3\",\"gpt-realtime-1.5\":\"gpt-realtime\"},\"models\":{\"gpt-4-turbo\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-4.1\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-4.1-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-4.1-nano\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5-nano\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5-search-api\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.1\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.2\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.2-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.3\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.4\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.4-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.4-nano\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.4-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.5\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.5-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.6-luna\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.6-terra\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-5.6-sol\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6-astra\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6-sol\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6-luna\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6.1-sol\":{\"pricing\":{\"kind\":\"tokens\",\"text\":{\"inputUsdPer1M\":2,\"cachedInputUsdPer1M\":0.1,\"cacheWriteInputUsdPer1M\":2.5,\"outputUsdPer1M\":10},\"longContext\":{\"inputTokenThreshold\":272000,\"inputMultiplier\":2,\"outputMultiplier\":1.5}},\"capabilities\":{\"codex\":true},\"nativeDefinition\":{\"name\":\"GPT-6.1-Sol\",\"reasoning\":true,\"input\":[\"text\",\"image\"],\"contextWindow\":272000}},\"gpt-6.1-terra\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6.2-astra\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6.2-sol\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o1\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o1-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o3\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o3-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o3-pro\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o4-mini\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o3-deep-research\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"o4-mini-deep-research\":{\"pricing\":{},\"capabilities\":{\"codex\":true}},\"gpt-6.3-astra\":{\"pricing\":{},\"capabilities\":{\"codex\":true,\"reasoningLevels\":[\"persistent\"]}}}}")) {
     const record = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : undefined;
     const ensure = (parent, key) => record(parent[key]) ?? (parent[key] = {});
     const defaultPolicy = { schemaVersion: 1, revision: 1, chatHarness: "openclaw" };
@@ -94,6 +94,19 @@ function createManagedRuntimePolicy(modelCatalog = JSON.parse("{\"schemaVersion\
     function catalogModel(model) {
         const id = model.trim().toLowerCase().replace(/^(openai|codex|openai-codex)\//, "").replace(/-\d{4}-\d{2}-\d{2}$/, "");
         return modelCatalog.models[modelCatalog.aliases[id] ?? id];
+    }
+    function supportsPersistentReasoning(ref) {
+        return /^(openai|codex|openai-codex)\/[^/]+$/i.test(ref)
+            && catalogModel(ref)?.capabilities?.reasoningLevels?.includes("persistent") === true;
+    }
+    function supportsPersistentVersion(version) {
+        if (typeof version !== "string")
+            return false;
+        const match = /^(?:(?:OpenClaw|OC)\s+)?v?(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-\d+)?(?:\s+\([^)]+\))?$/i.exec(version.trim());
+        if (!match)
+            return false;
+        const [, year, month, day] = match.map(Number);
+        return month >= 1 && month <= 12 && day >= 1 && day <= 31 && year * 10000 + month * 100 + day >= 20261210;
     }
     function codexCompatibility(config, ref, context = {}) {
         const info = route(config, ref, context);
@@ -344,7 +357,7 @@ function createManagedRuntimePolicy(modelCatalog = JSON.parse("{\"schemaVersion\
         }
         check(config, expected);
     }
-    return { modelCatalog, catalogModel, defaultPolicy, parsePolicy, assertPolicyServer, resolveAgentPolicy, acceptPolicy, policyFromEnvironment, hasPreparedApiKey, codexCompatibility, isSubscriptionRoute, expectedRuntime, ensureCatalogCompatibility, ensureSolCompatibility: ensureCatalogCompatibility, needsAuthContext, normalizeConfig, protectedRoute, assertRuntimeMetadata };
+    return { modelCatalog, catalogModel, supportsPersistentReasoning, supportsPersistentVersion, defaultPolicy, parsePolicy, assertPolicyServer, resolveAgentPolicy, acceptPolicy, policyFromEnvironment, hasPreparedApiKey, codexCompatibility, isSubscriptionRoute, expectedRuntime, ensureCatalogCompatibility, ensureSolCompatibility: ensureCatalogCompatibility, needsAuthContext, normalizeConfig, protectedRoute, assertRuntimeMetadata };
 }
 /** Read-only offline auth proof. Shared machine ownership excludes stale agent JSON. */
 function readOfflineRuntimeAuth(configPath) {
@@ -352,6 +365,24 @@ function readOfflineRuntimeAuth(configPath) {
     const path = process.getBuiltinModule("node:path");
     const row = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
     const root = path.dirname(configPath);
+    // Candidates beside the live file are not authority for plugin admission,
+    // state location or connection strings. Bootstrap the CLI with the live config.
+    const livePath = path.join(path.resolve(root), "openclaw.json");
+    if (fs.existsSync(livePath)) {
+        const database = row(row(JSON.parse(fs.readFileSync(livePath, "utf8"))).database);
+        if (["state", "agent"].some(family => (row(row(database.families)[family]).engine ?? database.engine) === "postgres")) {
+            const state = path.dirname(livePath);
+            const facts = process.getBuiltinModule("node:child_process").spawnSync("openclaw", ["golem-runtime-auth", "facts"], {
+                env: { ...process.env, OPENCLAW_CONFIG_PATH: livePath, OPENCLAW_STATE_DIR: state, OPENCLAW_AGENT_DIR: path.join(state, "agents/main/agent") },
+                stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: 25_000, maxBuffer: 65536,
+            });
+            const lines = (facts.stdout ?? "").split(/\r?\n/).filter(line => line.startsWith("GOLEM_AUTH_FACTS:"));
+            const proof = lines.length === 1 && /^GOLEM_AUTH_FACTS:([01])([01])([01])$/.exec(lines[0]);
+            if (facts.error || facts.status !== 0 || !proof || (proof[3] === "1" && proof[2] !== "1"))
+                throw new Error("AUTH_NATIVE_FACTS_UNAVAILABLE");
+            return { subscriptionAuth: proof[1] === "1", apiKeyAuth: proof[2] === "1" };
+        }
+    }
     const sharedPath = path.join(root, "state/openclaw.sqlite");
     const agentPath = path.join(root, "agents/main/agent/openclaw-agent.sqlite");
     let shared = false;

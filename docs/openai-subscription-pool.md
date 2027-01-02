@@ -69,12 +69,12 @@ the durable outbox to replay. Eligibility/pin safety is independent of usage opt
 Backend failures do not change the chat outcome.
 
 The method is `SESSION_WINDOW`, not guaranteed per-dispatch billing attribution.
-Only one new assistant usage row in a successful, nonoverlapping observed window
+For ChatRunner only one new assistant usage row in a successful, nonoverlapping window
 receives its final session profile. Ambiguous/failed/recovered windows are UNKNOWN.
 Stable transcript message IDs deduplicate all retries, including acknowledgments
 lost after backend commit. In-flight membership changes cannot relabel an old
-reply from current pool order. External/native/cron requests outside `ChatRunner`
-and pre-collector history are not claimed as covered. Long/unreadable transcripts
+reply from current pool order. For native coverage see the v1 contract below.
+Pre-collector history is not claimed as covered. Long/unreadable transcripts
 or unavailable SDKs fail observation explicitly; they never invent zero usage.
 The exact dispatched-profile telemetry contract remains a separate upstream need.
 
@@ -209,3 +209,30 @@ Responses accepts only the current authored user input (or its adjacent known
 data-only native context), not older conversation markers. The grant is stripped
 and replaced with a fixed no-tools probe capped at 512 output tokens before
 dispatch. Ordinary requests remain blocked while the source is Pending.
+
+
+### Native Codex windows v1
+
+Relay startup opts the matching relay-channel plugin in/out with the
+`golem-subscription-windows-v1.json.enabled` marker beside the outbox, using
+`RELAY_AUTHORIZATION_USAGE_ENABLED`. The plugin is the only writer of the
+mode-0600 window file (same name without `.enabled`, atomic replacement,
+4096 entries, 48-hour horizon). No model, OAuth or routing changes are required.
+
+For native Telegram, Gateway and other Codex turns, match only OpenAI assistant
+usage with host mirror origin `codex-app-server`, using SHA-256(session ID +
+NUL + mirror run ID). Require the same model and an in-window timestamp.
+The plugin verifies the same enabled managed session profile and applied pool
+revision at input and successful end. Never join by proximity or by the profile
+at collection time. Multiple steps keep separate stable message event IDs and
+share the hashed run as requestId. When a plugin record exists, this path
+also owns the matching ChatRunner rows, including on restart. A competing
+legacy observation cannot commit the same event ID first. The backend resolves historical
+assignments and owns immutable event deduplication.
+
+Defer pending windows (up to six hours) and allow 30 seconds for a missing
+receipt to arrive. Deferred rows hold the cursor. A malformed journal fails
+inventory without blocking the existing outbox or aggregate authorization
+report. Missing, expired or ambiguous evidence means UNKNOWN; no historical
+backfill. This is SESSION_WINDOW telemetry, not per-attempt billing proof.
+Deploy Relay and the plugin together for coverage; either alone is insufficient.

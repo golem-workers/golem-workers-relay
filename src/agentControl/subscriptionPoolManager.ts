@@ -94,7 +94,6 @@ export async function syncSubscriptionPool(input: {
   revision: number;
   members: SubscriptionPoolMember[];
   reconcileOnly?: boolean;
-  prepareCronMigration?: () => Promise<() => Promise<void>>;
   refreshRuntimeAuth: () => Promise<void>;
   assertRuntimeGuard: () => Promise<{ runScopedFallbacks: boolean }>;
   waitForConfigApplied?: (configText: string, guard: { runScopedFallbacks: boolean }) => Promise<void>;
@@ -129,7 +128,6 @@ export async function syncSubscriptionPool(input: {
         "OPENAI_POOL_GUARD_UPDATE_REQUIRED",
         "Strict pool connection requires runtime configuration verification.",
       );
-    const finishCronMigration=await input.prepareCronMigration?.();
     if (!input.reconcileOnly) await writeSubscriptionPoolState(input.configPath, next);
     let appliedText = configText;
     if (configChanged) {
@@ -158,7 +156,6 @@ export async function syncSubscriptionPool(input: {
     await writeSubscriptionPoolState(input.configPath, { ...next, completionStage: "credentials_verified" });
     try { await input.refreshRuntimeAuth(); }
     catch { throw new SubscriptionPoolError("OPENAI_POOL_AUTH_RUNTIME_PENDING", "Credentials verified; runtime acknowledgement is pending. Reconcile the exact saved operation without credential replay."); }
-    await finishCronMigration?.();
     const applied = {
       ...next,
       phase: "applied" as const,

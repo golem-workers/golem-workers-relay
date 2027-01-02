@@ -7,6 +7,7 @@ import { resolveOpenclawStateDir } from "../common/utils/paths.js";
 export type CompactionNoticeScanStart = {
   sessionFile: string | null;
   lineCount: number;
+  gatewayStartMs?: number;
 };
 
 export type CompactionNoticeCandidate = {
@@ -38,8 +39,27 @@ export async function readNewCompactionNoticeCandidates(input: {
   scanStart: CompactionNoticeScanStart;
   stateDir?: string;
   maxCandidates?: number;
+  history?: () => Promise<unknown>;
 }): Promise<CompactionNoticeCandidate[]> {
   const stateDir = input.stateDir ?? resolveOpenclawStateDir();
+  if (input.scanStart.gatewayStartMs !== undefined) {
+    const history = await input.history?.();
+    if (!isPlainObject(history) || !Array.isArray(history.messages)) throw new Error("Gateway history unavailable");
+    const delivered = await loadDeliveredStore(stateDir);
+    const candidates: CompactionNoticeCandidate[] = [];
+    for (const msg of history.messages) {
+      if (!isPlainObject(msg) || msg.role !== "system") continue;
+      const timestampMs = parseTimestampMs(msg.timestamp);
+      const text = extractTextFromMessage(msg).trim();
+      const id = isPlainObject(msg.__openclaw) ? msg.__openclaw.id : undefined;
+      if (!timestampMs || timestampMs < input.scanStart.gatewayStartMs ||
+          typeof id !== "string" || !id || !isCompactionNoticeMarker(text)) continue;
+      const fingerprint = crypto.createHash("sha256").update(JSON.stringify([input.sessionKey,id])).digest("hex");
+      if (!delivered.records[fingerprint] && !candidates.some(c => c.fingerprint === fingerprint))
+        candidates.push({ fingerprint, sessionFile: "gateway://chat.history", lineIndex: candidates.length, timestampMs, text });
+    }
+    return candidates.slice(0, input.maxCandidates ?? 5);
+  }
   const files = new Map<string, number>();
   if (input.scanStart.sessionFile) {
     files.set(input.scanStart.sessionFile, Math.max(0, Math.trunc(input.scanStart.lineCount)));

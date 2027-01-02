@@ -190,6 +190,7 @@ The script:
 - installs the relay-channel plugin from explicit `RELAY_CHANNEL_PLUGIN_GIT_REF` when exported, otherwise keeps the existing default coupling to the relay ref (`main` -> `main`, everything else -> `release`);
 - applies OpenClaw plugin capability consent only when supported, explicitly confirms the trusted local relay-channel archive, and stops writing retired `plugins.installs` authored config on database-first releases, so noninteractive image preparation works across OpenClaw 2026.7.1 and 2026.8.1+;
 - at runtime, Relay periodically checks the published npm release and updates an enabled, npm-managed `relay-channel` installation without blocking the control plane (see maintenance above);
+- installs the compatible Codex plugin revision from npm explicitly (`npm:@openclaw/codex@<version>`) so the CLI does not resolve it via ClawHub; an explicit `OPENCLAW_CODEX_PLUGIN_SPEC` still takes precedence;
 - resolves latest OpenClaw and official `@openai/codex` versions once, installs them with npm using `/usr/local` as the global prefix and npm-owned `/usr/local/bin/openclaw` and `/usr/local/bin/codex` launchers, writes managed `~/.codex/config.toml`, `~/.codex/auth.json`, and `/usr/local/bin/golem-codex-proxy` files so Codex pins `CODEX_HOME` to `~/.codex`, uses explicit API-key login state, explicit `danger-full-access` / `never` defaults, disabled Codex hooks, and wrapper-level CLI overrides together with the local OpenAI proxy, prepares runtime dependencies (`grammy`, `@grammyjs/runner`, `@grammyjs/transformer-throttler`, `@buape/carbon`, `@larksuiteoapi/node-sdk`, `@slack/bolt` for the current OpenClaw bundled-plugin import bugs), preinstalls `relay-channel` and a compatible independently-revisioned `@openclaw/codex` package through `openclaw plugins install`, preinstalls the curated safe OpenClaw skills used by the agent creation quiz, patches the installed Codex harness default so OpenClaw native hook relay stays disabled, leaves those prepared plugins disabled until backend provisioning wires runtime config, plus full `playwright`; the relay only allows OpenAI `/v1/responses` websocket upgrades while the active OpenClaw model is `codex/*`
 - uses fs-safe default `auto` mode (native when available), without native-mode environment overrides. Preparation removes legacy overrides from login and service environments; Relay startup clears inherited overrides from older snapshots. Compatible native bindings retain guarded filesystem safety on older kernels;
 - configures OpenClaw/Node runtime env (`NODE_OPTIONS` with 2 GiB heap, `NODE_COMPILE_CACHE`, `OPENCLAW_NO_RESPAWN`, `NODE_PATH`);
@@ -763,8 +764,11 @@ With authorization usage enabled and a managed subscription pool present, the
 collector also reads settled transcripts through the unchanged public session SDK.
 Configured agents (including persisted native/channel/cron/nested/external sessions)
 are enumerated read-only; active or concurrently changed entries are deferred.
-These additional assistant messages are always UNKNOWN: a current session pin is
-not dispatch-account proof. Observation starts when the durable outbox is first
+With the matching channel plugin, native Codex messages can carry SESSION_WINDOW
+evidence from the actual run, including tool steps. The collector never uses the
+current pin at scan time or pool membership to label a message. Without a verified
+window these messages remain UNKNOWN. See [the v1 window contract](docs/openai-subscription-pool.md#native-codex-windows-v1).
+Observation starts when the durable outbox is first
 created/upgraded, not at the beginning of pre-existing history. Resets/deletions
 before a scan, unconfigured agents, calls without persisted usage, and provider
 retry attempts without separate transcript messages remain outside coverage.
@@ -773,10 +777,14 @@ The stable `(sessionId, messageId)` key is shared with Relay windows and retaine
 after delivery/restart. A durable per-session scan cursor advances only after a
 complete settled inventory, never from a newer Relay window; the inclusive time
 boundary and immutable IDs preserve equal-timestamp messages. The inventory
-requestId is an observation correlation, not a provider request ID. Inventory fails explicitly above 500 listed sessions or
-2000 eligible messages per scan; the durable observer retains at most 200000 IDs.
+requestId is an observation correlation, not a provider request ID. The 500-session read budget applies after skipping old or active sessions.
+Each scan returns at most 2000 unseen messages, tail first within a session. Partial
+pages retain the prior cursor; subsequent scans skip durable IDs, including timestamp ties.
+The durable observer retains at most 200000 IDs.
 No truncation/reclassification or model request is used to repair these limits.
-Reader failure still permits already-journaled Relay events to drain. This adds
+Reader failure still permits already-journaled Relay events to drain. A failed
+subscription flush sets lastSubscriptionError but does not suppress the independent
+agent-level usage report. This adds
 observation only, not a native-entry-point fallback guard or exact attempt billing.
 
 Pool activation additionally requires a live loaded owned-channel guard on the
@@ -964,6 +972,8 @@ policy digest before retrying model selections; no fleet configuration is change
 merely by publishing this code.
 
 ### Shared OpenAI model catalog
+Persistent reasoning is opt-in for the main GPT-6.3 Astra route only. Relay checks the catalog and installed OpenClaw (2026.12.10 or later) before writing, even when the backend has a cached version. Codex must advertise Persistent. Roll out the matching backend policy digest with this relay.
+
 The backend owns `packages/managed-runtime-policy/src/openai-model-catalog.json`.
 Relay receives the exact catalog in `vendor/managed-runtime-policy/openai-model-catalog.json`
 via the policy distributor, never a separately maintained list. The catalog drives
@@ -989,3 +999,13 @@ Offline acceptance (no cloud spend): build, then
 `node scripts/check-working-inbox.mjs /absolute/test-install/openclaw/openclaw.mjs`.
 Uses only a temporary home, loopback gateway, synthetic report, real read tool and
 deterministic local model. It does not exercise a provider restore or Telegram.
+
+Cron inventory can carry the native account-unavailable auto-disable timestamp. Missing markers are not evidence of account retirement. Deploy the accepting backend before the emitting Relay.
+
+For OpenClaw agents with PostgreSQL state or agent storage, deploy the matching bundled CLI together with Relay. See [PostgreSQL credential and session handling](docs/postgres-runtime-auth.md) for deployment order and the isolated regression test.
+
+For existing PostgreSQL agents, deploy the matching local
+[`golem-runtime-auth` CLI](docs/postgres-runtime-auth.md) **before** activating
+this Relay. An older copy under the OpenClaw extensions directory is not
+updated by replacing the Relay tree. The inventory uses the host's public
+session-store read API, not the size-limited trajectory export.

@@ -1,4 +1,4 @@
-import { prepareCronMigration, resumeLegacyCronMigration } from "./cronMigrationRuntime.js";
+import { restoreRetiredCron } from "./restoreRetiredCron.js";
 import { isAuthorizationReadbackOnly } from "./authorizationReconcileContext.js";
 import { readSubscriptionConfigRuntimeState } from "./subscriptionPoolRuntime.js";
 import { AgentControlError } from "./errors.js";
@@ -29,6 +29,7 @@ import JSON5 from "json5";
 import {
   type AgentControlAction,
   agentControlResultSchema,
+  thinkingLevelSchema,
   type AgentControlResult,
 } from "./protocol.js";
 import {
@@ -62,7 +63,6 @@ const CODEX_AUTH_REFRESH_TIMEOUT_MS = 120_000;
 // Gateway.request starts its RPC timer only after connecting. Bound cold-start
 // readiness too, so a dead Gateway cannot hold the auth transaction forever.
 const CODEX_AUTH_READY_AND_REFRESH_TIMEOUT_MS = 240_000;
-const VALID_THINKING_DEFAULTS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max", "adaptive"]);
 let codexAuthMutationQueue: Promise<void> = Promise.resolve();
 
 type GatewayLike = {
@@ -98,8 +98,8 @@ function readThinkingDefault(value: unknown): ModelSetThinkingDefault {
   if (typeof value !== "string") {
     return null;
   }
-  const normalized = value.trim();
-  return VALID_THINKING_DEFAULTS.has(normalized) ? (normalized as NonNullable<ModelSetThinkingDefault>) : null;
+  const result = thinkingLevelSchema.safeParse(value.trim());
+  return result.success ? result.data : null;
 }
 
 function readFastMode(value: unknown): ModelSetFastMode {
@@ -121,6 +121,13 @@ async function deleteModelVerificationSession(sessionKey: string, remove: () => 
 }
 
 export async function executeAgentControl(input: Parameters<typeof executeAgentControlUnfenced>[0] & { policyAuthority?: "backend" }): Promise<AgentControlResult> {
+  if (input.action.kind === "cron.account.restore" && input.policyAuthority !== "backend") throw new AgentControlError("CRON_RESTORE_AUTHORITY_REQUIRED","Only authenticated backend ingress may repair a cron binding");
+  const legacy = input.action;
+  if ((legacy.kind === "codex.auth.clear" && legacy.cronCapture) ||
+      (legacy.kind === "codex.auth.sync" && legacy.cronResume) ||
+      (legacy.kind === "codex.auth.pool.sync" && legacy.cronTransition)) {
+    throw new AgentControlError("CRON_TRANSITION_UNSUPPORTED", "Cron migration is disabled; reconcile the pending migration before retrying without a transition");
+  }
   if (input.action.kind === "model.set" && input.action.subscriptionBootstrap && (input.policyAuthority !== "backend" || !input.action.fence || !input.action.model.startsWith("codex/") || input.action.fallbacks.length)) throw new AgentControlError("SUBSCRIPTION_BOOTSTRAP_AUTHORITY_REQUIRED", "Subscription bootstrap requires explicit fenced backend model intent without fallback");
   if (input.action.managedRuntimePolicy && input.policyAuthority !== "backend") throw new AgentControlError("MANAGED_RUNTIME_POLICY_AUTHORITY_REQUIRED", "Only authenticated backend ingress may change managed harness authority");
   if (input.action.managedRuntimePolicy && !input.action.managedRuntimePolicyDigest) throw new AgentControlError("MANAGED_RUNTIME_POLICY_VERSION_MISMATCH", "Backend policy digest is required");
@@ -170,8 +177,19 @@ export async function executeAgentControl(input: Parameters<typeof executeAgentC
       if (configRevision(configText) !== input.action.managedRuntimeExpectedConfigRevision) throw new AgentControlError("CONFIG_CONFLICT", "Configuration changed since managed runtime preflight; prepare the selection again.");
     }
     if (["codex.auth.import", "codex.auth.sync", "codex.auth.set", "codex.auth.clear", "codex.login.start"].includes(input.action.kind)) await assertLegacyAuthMutationAllowed(input.configPath);
-    const context = await runtimeContext(input.configPath);
     const complete = (result: AgentControlResult): AgentControlResult => result.kind === "config.read" ? ({ ...result, managedRuntimePolicyVersion: 2, managedRuntimePolicy: policy, managedRuntimePolicyDigest: MANAGED_RUNTIME_SOURCE_SHA256 }) : result;
+    if (input.action.kind === "config.read") {
+      // Preserve read-only fence validation, but do not open a credential store
+      // unless this caller explicitly requested auth facts in readConfig.
+      await readModelFence(input.configPath, false);
+      return complete(await executeAgentControlUnfenced(input));
+    }
+    const choice = input.action;
+    if ((choice.kind === "model.set" || choice.kind === "modelAssignment.set") && choice.thinkingDefault === "persistent") {
+      const model = choice.kind === "model.set" ? choice.model : choice.primary;
+      await checkPersistentReasoning(model, choice.kind === "model.set" ? "main" : choice.purpose);
+    }
+    const context = await runtimeContext(input.configPath);
     if (input.action.kind === "managedRuntime.preflight") {
       const action = input.action;
       return withOwnerFenceLock(input.configPath, async () => {
@@ -338,15 +356,7 @@ export async function executeAgentControl(input: Parameters<typeof executeAgentC
     if (state && ["model.set", "modelAssignment.set"].includes(action.kind)) {
       throw new AgentControlError("MODEL_FENCE_REQUIRED", "Legacy configuration mutations cannot bypass an established model fence");
     }
-    const request=(m:string,p:Record<string,unknown>)=>input.gateway.request(m,p);
-    if(action.kind==="codex.auth.clear" && action.cronCapture){
-      if(!selection)throw new AgentControlError("CRON_TRANSITION_AUTHORITY_REQUIRED","Managed backend authority required");
-      await prepareCronMigration(input.configPath,action.cronCapture,request);
-    }
-    const finishLegacy=action.kind==="codex.auth.sync" && action.cronResume
-      ? await (async()=>{if(!selection)throw new AgentControlError("CRON_TRANSITION_AUTHORITY_REQUIRED","Managed backend authority required");return resumeLegacyCronMigration(input.configPath,action.cronResume!,action.bundle.profileId,request)})() : undefined;
     const result = await (selection ? withAuthorizedModelSelection(() => executeAgentControlUnfenced(input)) : executeAgentControlUnfenced(input));
-    await finishLegacy?.();
     // Retain monotonic authority even for an up-to-date credential no-op. This
     // fences delayed older account changes; it does not normalize OpenClaw config.
     if (authorizationOnly && !readOnlyPolicy) await withOwnerFenceLock(input.configPath, () => commitManagedRuntimePolicy(input.configPath));
@@ -421,7 +431,6 @@ async function executeAgentControlUnfenced(input: {
               : input.action.kind === "codex.auth.pool.sync"
                 ? await syncSubscriptionPool({
                     configPath: input.configPath, revision: input.action.revision,
-                    ...(input.action.cronTransition ? {prepareCronMigration: ((transition)=>()=>prepareCronMigration(input.configPath,transition,(method,params)=>input.gateway.request(method,params),isAuthorizationReadbackOnly()))(input.action.cronTransition)} : {}),
                     ...(isAuthorizationReadbackOnly() ? { reconcileOnly: true } : {}),
                     members: input.action.members.map(member => ({
                       accountId: member.accountId, credentialVersion: member.credentialVersion, enabled: member.enabled,
@@ -487,6 +496,8 @@ async function executeAgentControlUnfenced(input: {
                         "chat.abortTask must be handled by relay ingress"
                       );
                     })()
+                : input.action.kind === "cron.account.restore"
+                  ? await restoreRetiredCron(input.action, input.configPath, input.gateway)
                 : input.action.kind === "cron.inventory.refresh"
                   ? (() => {
                       throw new AgentControlError(
@@ -642,9 +653,14 @@ async function sendStatusNudge(input: {
   return { kind: "chat.statusNudge", accepted: true, runId };
 }
 
+async function readConfigAuthContext(configPath: string) {
+  const { usesNativeAuthCli } = await import("./runtimeAuthWriter.js");
+  return await usesNativeAuthCli(configPath) ? runtimeContext(configPath) : readOfflineRuntimeAuth(configPath);
+}
+
 async function readConfig(configPath: string, gateway: GatewayLike, includeRuntimeAuthContext = false): Promise<AgentControlResult> {
   const { configText, config } = await readConfigFile(configPath);
-  const auth = includeRuntimeAuthContext ? readOfflineRuntimeAuth(configPath) : undefined;
+  const auth = includeRuntimeAuthContext ? await readConfigAuthContext(configPath) : undefined;
   let exitCapability = false;
   try { await assertRuntimeSubscriptionGuard(gateway, true); exitCapability = true; } catch { /* Old loaded plugins must not start pool exit. */ }
   return {
@@ -654,7 +670,6 @@ async function readConfig(configPath: string, gateway: GatewayLike, includeRunti
     ownerFenceVersion: 1,
     authorizationConfigVersion: 1,
     subscriptionPoolVersion: 1,
-    cronAccountTransitionVersion: 1,
     subscriptionBootstrapVersion: 1,
     subscriptionBootstrapHarnessVersion: 1,
     ...(exitCapability ? { subscriptionPoolExitVersion: 1 as const } : {}),
@@ -712,6 +727,18 @@ async function readChannelsStatus(gateway: GatewayLike): Promise<AgentControlRes
   }
 }
 
+async function checkPersistentReasoning(model: unknown, purpose: ModelAssignmentPurpose) {
+  if (purpose !== "main" || typeof model !== "string" || !managedRuntime.supportsPersistentReasoning(model)) {
+    throw new AgentControlError("MODEL_PERSISTENT_UNSUPPORTED", "Persistent reasoning requires a supported OpenAI main model.");
+  }
+  // A stale backend version report must not cause an incompatible config write.
+  const version = await execFile("openclaw", ["--version"], { timeout: 10_000, maxBuffer: 64 * 1024 })
+    .then(result => result.stdout).catch(() => null);
+  if (!managedRuntime.supportsPersistentVersion(version)) {
+    throw new AgentControlError("MODEL_PERSISTENT_VERSION_REQUIRED", "Persistent reasoning requires OpenClaw 2026.12.10 or later.");
+  }
+}
+
 async function applyConfig(input: {
   configPath: string;
   configText: string;
@@ -720,6 +747,10 @@ async function applyConfig(input: {
 }): Promise<AgentControlResult> {
   const parsed = parseConfigText(input.configText);
   const defaults = ensureOptionalRecord(ensureOptionalRecord(parsed.agents)?.defaults);
+  if (defaults?.thinkingDefault === "persistent") {
+    const primary = typeof defaults.model === "string" ? defaults.model : ensureOptionalRecord(defaults.model)?.primary;
+    await checkPersistentReasoning(primary, "main");
+  }
   const requestedModels = ["model", "imageModel", "imageGenerationModel", "videoGenerationModel", "musicGenerationModel", "pdfModel"]
     .flatMap((key) => {
       const value = defaults?.[key];
@@ -1030,7 +1061,7 @@ async function setModel(input: {
   model: string;
   fallbacks: ModelSetFallbacks;
   contextTokens: number | null;
-  thinkingDefault?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "adaptive" | null;
+  thinkingDefault?: ModelSetThinkingDefault;
   fastMode?: boolean | "auto" | null;
 }): Promise<AgentControlResult> {
   const fallbacks = input.fallbacks
@@ -1056,7 +1087,7 @@ async function setModel(input: {
   delete defaultsCfg.contextTokens;
   if (typeof input.thinkingDefault === "string" && input.thinkingDefault.trim()) {
     defaultsCfg.thinkingDefault = input.thinkingDefault;
-  } else if (input.thinkingDefault === null) {
+  } else if (input.thinkingDefault === null || (defaultsCfg.thinkingDefault === "persistent" && !managedRuntime.supportsPersistentReasoning(input.model))) {
     delete defaultsCfg.thinkingDefault;
   }
   await applyNativePiModelCompatibility(nextConfig, input.configPath, [input.model, ...fallbacks]);
@@ -1237,7 +1268,7 @@ async function setModelAssignment(input: {
   primary: string;
   fallback: string | null;
   contextTokens: number | null;
-  thinkingDefault?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "adaptive" | null;
+  thinkingDefault?: ModelSetThinkingDefault;
   fastMode?: boolean | "auto" | null;
 }): Promise<AgentControlResult> {
   const { config } = await readConfigFile(input.configPath);
@@ -1261,7 +1292,7 @@ async function setModelAssignment(input: {
   delete defaultsCfg.contextTokens;
   if (input.purpose === "main" && typeof input.thinkingDefault === "string" && input.thinkingDefault.trim()) {
     defaultsCfg.thinkingDefault = input.thinkingDefault;
-  } else if (input.purpose === "main" && input.thinkingDefault === null) {
+  } else if (input.purpose === "main" && (input.thinkingDefault === null || (defaultsCfg.thinkingDefault === "persistent" && !managedRuntime.supportsPersistentReasoning(input.primary)))) {
     delete defaultsCfg.thinkingDefault;
   }
   await applyNativePiModelCompatibility(nextConfig, input.configPath, [input.primary, input.fallback ?? ""]);

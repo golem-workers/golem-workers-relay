@@ -40,7 +40,7 @@ describe("relay cron inventory collector", () => {
         wakeMode: "now",
         payload: { kind: "agentTurn", message: "private-prompt-secret" },
         delivery: { mode: "announce", channel: "telegram", to: "private-target" },
-        state: { nextRunAtMs: 10, lastError: "token=runtime-secret" },
+        state: { nextRunAtMs: 10, autoDisabled: { reason: "account-unavailable", atMs: 8, extra: "private-marker-secret" }, lastError: "token=runtime-secret" },
       }],
       hasMore: false,
       nextOffset: null,
@@ -55,6 +55,8 @@ describe("relay cron inventory collector", () => {
     const snapshot = await collector.collect({ requestId: "refresh-1" });
     const serialized = JSON.stringify(snapshot);
 
+    expect(snapshot.jobs.find(entry => entry.source === "OPENCLAW")?.openclawJob?.state.autoDisabled).toEqual({ reason: "account-unavailable", atMs: 8 });
+    expect(serialized).not.toContain("private-marker-secret");
     expect(snapshot.collectionStatus).toBe("COMPLETE");
     expect(snapshot.jobs).toHaveLength(2);
     expect(snapshot.requestId).toBe("refresh-1");

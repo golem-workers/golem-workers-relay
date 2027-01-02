@@ -203,3 +203,36 @@ it('still flushes durable Relay events when the public inventory reader fails', 
   await expect(c.flush()).rejects.toThrow('SUBSCRIPTION_INVENTORY_READ_FAILED');
   expect(send).toHaveBeenCalledTimes(1);
 });
+it.each([false, true])("does not commit a competing ChatRunner result before native settlement (restart=%s)", async restarted => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "usage-mirrored-"));
+  const file = path.join(root, "golem-subscription-windows-v1.json");
+  const key = "8".repeat(64);
+  const startedAtMs = Date.now();
+  const receipt = { key, startedAtMs, status: "pending" };
+  await fs.writeFile(file, JSON.stringify([receipt]));
+  let current = snap();
+  const sent: SubscriptionUsageEvent[] = [];
+  const opts = {
+    statePath: path.join(root, "outbox"),
+    inventory: () => Promise.resolve([{ sessionKey: "s", snapshot: current }]),
+    read: () => Promise.resolve(current),
+    backend: { submitSubscriptionUsageEvents(body: { events: SubscriptionUsageEvent[] }) {
+      sent.push(...body.events); return Promise.resolve();
+    } },
+  };
+  let c = createSubscriptionUsageCollector(opts);
+  const id = await c.begin("s");
+  current = snap(["tool", "reply"].map(messageId => ({
+    ...row, messageId, at: new Date().toISOString(), windowKey: key,
+  })), "openai:golem-b");
+  if (restarted) c = createSubscriptionUsageCollector(opts);
+  else await c.finish(id, true);
+  await c.flush();
+  expect(sent).toEqual([]);
+  await fs.writeFile(file, JSON.stringify([{ ...receipt, status: "settled", model: "test",
+    profileId: "openai:golem-a", completedAtMs: Date.now(), revision: 1 }]));
+  await c.flush();
+  await c.flush();
+  expect(sent.map(e => e.profileId)).toEqual(["openai:golem-a", "openai:golem-a"]);
+  expect(sent.map(e => e.messageId)).toEqual(["tool", "reply"]);
+});

@@ -44,6 +44,7 @@ export type GatewayFrame = z.infer<typeof frameSchema>;
 
 export const helloOkSchema = z.object({
   type: z.literal("hello-ok"),
+  server: z.object({ version: z.string() }).optional(),
   protocol: z.number().int().min(1),
   policy: z.object({
     tickIntervalMs: z.number().int().min(1),

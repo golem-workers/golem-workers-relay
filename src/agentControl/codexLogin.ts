@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import JSON5 from "json5";
 import type { CodexAuthBundle } from "./protocol.js";
-import { writeRuntimeAuth } from "./runtimeAuthWriter.js";
+import { readNativeAuthFacts, usesNativeAuthCli, writeRuntimeAuth } from "./runtimeAuthWriter.js";
 import { normalizeManagedSubscriptionRoute } from "./managedSubscriptionRoute.js";
 
 const OPENAI_AUTH_BASE_URL = "https://auth.openai.com";
@@ -474,6 +474,11 @@ async function resolveCodexRuntimeAuthTarget(configPath: string): Promise<CodexR
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(sharedDatabasePath, { readOnly: true });
     try {
+      // A ported database keeps a local anchor, not an empty legacy store.
+      // Never use stale JSON credentials or mutate the legacy store on that basis.
+      if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='openclaw_engine_anchor'").get()) {
+        throw new Error("OPENCLAW_ENGINE_OWNED_AUTH_STORE: native credential-store access required");
+      }
       const table = db.prepare("SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?").get("config_machine_state");
       const row = table
         ? db.prepare("SELECT value_json FROM config_machine_state WHERE state_key = ?").get("auth.sharedStore") as { value_json?: string } | undefined
@@ -616,7 +621,8 @@ async function readRuntimeAuthProfilesStore(configPath: string): Promise<AuthPro
     } finally {
       db.close();
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("OPENCLAW_ENGINE_OWNED_AUTH_STORE:")) throw error;
     return {
       version: 1,
       profiles: {},
@@ -954,6 +960,7 @@ async function readPersistedCodexOAuthEntries(configPath: string): Promise<Array
 /** Route identity is independent of token expiry/readiness. Read the runtime
  * authority (including shared machine state), not config.auth or CLI mode. */
 export async function hasPersistedChatGptSubscription(configPath: string): Promise<boolean> {
+  if (await usesNativeAuthCli(configPath)) return (await readNativeAuthFacts(configPath)).subscription;
   const entries = await readPersistedCodexOAuthEntries(configPath);
   return entries.some(([, credential]) =>
     credential.authFlow !== "chatgpt-identity" && credential.authFlow !== "chatgpt-token-sharing");
@@ -969,6 +976,7 @@ export async function hasPreparedCodexApiKey(configPath: string): Promise<boolea
 
 /** A persisted API key is explicit intent even alongside a subscription. */
 export async function hasPersistedOpenAiApiKey(configPath: string, requireKeyValue = false): Promise<boolean> {
+  if (await usesNativeAuthCli(configPath)) { const facts = await readNativeAuthFacts(configPath); return requireKeyValue ? facts.usableApiKey : facts.apiKey; }
   const target = await resolveCodexRuntimeAuthTarget(configPath);
   const stores = [
     await readRuntimeAuthProfilesStore(configPath),

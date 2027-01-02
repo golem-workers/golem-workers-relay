@@ -63,9 +63,11 @@ describe("prepare-agent-server snapshot preparation", () => {
     const script = readFileSync(prepareAgentServerScriptPath, "utf8");
 
     expect(script).toContain('if [[ -n "${OPENCLAW_CODEX_PLUGIN_SPEC:-}" ]]');
+    expect(script).toContain('CODEX_PLUGIN_NPM_SPEC="${OPENCLAW_CODEX_PLUGIN_SPEC}"');
     expect(script).toContain("resolve-openclaw-codex-plugin-version.mjs");
+    expect(script).not.toContain('CODEX_PLUGIN_NPM_SPEC="@openclaw/codex@');
     expect(script).toContain(
-      'CODEX_PLUGIN_NPM_SPEC="@openclaw/codex@${CODEX_PLUGIN_VERSION}"',
+      'CODEX_PLUGIN_NPM_SPEC="npm:@openclaw/codex@${CODEX_PLUGIN_VERSION}"',
     );
     expect(script).not.toContain(
       'CODEX_PLUGIN_NPM_SPEC="@openclaw/codex@${OPENCLAW_INSTALLED_VERSION}"',
@@ -154,6 +156,8 @@ describe("prepare-agent-server snapshot preparation", () => {
       write_openclaw_snapshot_warmup_config() { require_offline; echo config; }
       install_openclaw_whatsapp_plugin() { require_offline; echo whatsapp; }
       install_openclaw_capability_plugin() { require_offline; echo "$1"; }
+      OPENCLAW_PLUGIN_CAPABILITY_ARGS=(--accept-capabilities)
+      openclaw() { require_offline; [[ "$*" == "plugins install --force --accept-capabilities /unused/tools/pg-auth-cli" ]]; echo pg-auth; }
       node() { require_offline; echo policy; }
       warm_openclaw_snapshot_channels() { require_offline; gateway=running; echo warmup; }
       RELAY_REPO_DIR=/unused
@@ -163,7 +167,7 @@ describe("prepare-agent-server snapshot preparation", () => {
     expect(execFileSync("bash", ["-c", `${mocks}\n${lifecycle}`], {
       encoding: "utf8", env: { ...process.env, STOP_FAIL: "0" },
     }).trim().split("\n")).toEqual([
-      "stop", "config", "whatsapp", "moonshot", "perplexity", "policy", "warmup",
+      "stop", "config", "whatsapp", "moonshot", "perplexity", "pg-auth", "policy", "warmup",
     ]);
     try {
       execFileSync("bash", ["-c", `${mocks}\n${lifecycle}`], {
@@ -199,7 +203,7 @@ describe("prepare-agent-server snapshot preparation", () => {
     expect(script).not.toContain("allowFrom: [],");
     expect(script).not.toContain("groupAllowFrom: [],");
     expect(script).toContain(
-      'const requiredPluginIds = ["relay-channel", "codex", "whatsapp", "moonshot", "perplexity"]',
+      'const requiredPluginIds = ["golem-runtime-auth", "relay-channel", "codex", "whatsapp", "moonshot", "perplexity"]',
     );
     expect(script).toContain(
       'const installedButDisabledPluginIds = ["relay-channel", "codex", "telegram", "whatsapp", "moonshot", "perplexity"]',
@@ -245,7 +249,7 @@ describe("prepare-agent-server snapshot preparation", () => {
       'install_openclaw_capability_plugin perplexity "${PERPLEXITY_PLUGIN_INSTALL_SPEC}"',
     );
     expect(script).toContain(
-      'const requiredPluginIds = ["relay-channel", "codex", "whatsapp", "moonshot", "perplexity"]',
+      'const requiredPluginIds = ["golem-runtime-auth", "relay-channel", "codex", "whatsapp", "moonshot", "perplexity"]',
     );
     expect(script).toContain(
       '"telegram", "whatsapp", "moonshot", "perplexity"',

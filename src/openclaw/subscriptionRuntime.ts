@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import { resolveOpenclawConfigPath } from "../common/utils/paths.js";
-import { resolveRuntimeAuthSdk } from "../agentControl/runtimeAuthWriter.js";
+import { resolveRuntimeAuthSdk, usesNativeAuthCli } from "../agentControl/runtimeAuthWriter.js";
 import { readSubscriptionPoolState } from "../agentControl/subscriptionPoolManager.js";
 
 const counter = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -21,6 +21,7 @@ export const subscriptionSnapshotSchema = z.object({
     .array(
       z.object({
         messageId: z.string(),
+        windowKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
         at: z.string().datetime(),
         model: z.string(),
         input: counter,
@@ -35,15 +36,28 @@ export const subscriptionSnapshotSchema = z.object({
 });
 export type SubscriptionSnapshot = z.infer<typeof subscriptionSnapshotSchema>;
 
+// Shared by the standalone inventory and both ChatRunner snapshot readers.
+// Only host-owned Codex mirror metadata, never run IDs from message content.
+export const mirrorKeyReader = String.raw`
+ const {createHash}=await import('node:crypto');
+ function mirrorKey(sessionId,m){
+   const run=m.__openclaw;
+   return m.provider==='openai'&&run?.mirrorOrigin==='codex-app-server'&&typeof run.runId==='string'&&run.runId
+     ? createHash('sha256').update(sessionId+'\0'+run.runId).digest('hex') : undefined;
+ }
+`;
+
 // Isolate runtime caches. Only whitelisted metadata crosses stdout; never auth/config.
-const reader = String.raw`
+// Emit fixed programs at build time; a request cannot supply code or SDK paths.
+export function subscriptionReaderProgram(native: boolean): string {
+  return String.raw`
 let stage="input";
 try {
- let raw=""; for await(const chunk of process.stdin) raw+=chunk;
+ let raw=""; for await(const chunk of process.stdin) { if(raw.length+chunk.length>4194304)throw Error(); raw+=chunk; }
  const input=JSON.parse(raw);
- const auth=await import(process.argv[1]); const sdk=await import(process.argv[2]);
- const {setRuntimeConfigSnapshot}=await import(process.argv[3]);
- setRuntimeConfigSnapshot(input.config);
+ ${native
+    ? 'input.config=api.config; const auth=await import("openclaw/plugin-sdk/provider-auth"); const sdk=await import("openclaw/plugin-sdk/session-store-runtime");'
+    : 'const auth=await import(process.argv[1]); const sdk=await import(process.argv[2]); const {setRuntimeConfigSnapshot}=await import(process.argv[3]); setRuntimeConfigSnapshot(input.config);'}
  const scope={agentId:"main",env:process.env,sessionKey:input.sessionKey,readConsistency:"latest"};
  const read=()=>sdk.getSessionEntryAsync ? sdk.getSessionEntryAsync(scope) : sdk.getSessionEntry(scope);
  stage="session-read"; let entry=await read(); let clearedAutoPin=false;
@@ -74,21 +88,25 @@ try {
    entry=await read(); clearedAutoPin=entry?.authProfileOverride!==id;
   }
  }
- stage="transcript"; const events=!input.prepare && entry?.sessionId ? sdk.loadTranscriptEventsSync({...scope,sessionId:entry.sessionId}) : [];
+ stage="transcript"; const events=!input.prepare && entry?.sessionId ? ${native
+    ? '(await (await import("openclaw/plugin-sdk/session-transcript-runtime")).readSessionTranscriptEvents({...scope,sessionId:entry.sessionId,maxEventBytes:4194304})).map(row=>row.event??row)'
+    : 'sdk.loadTranscriptEventsSync({...scope,sessionId:entry.sessionId})'} : [];
+${mirrorKeyReader}
  const rows=[];
  for(const e of events) {
   const m=e.message; const u=m?.usage;
   if(m?.role!=="assistant" || !["openai","openai-codex","codex","codex-cli"].includes(m.provider) || !u || !e.id || u.usageReport?.state==="unavailable" || typeof u.totalTokens!=="number") continue;
-  rows.push({messageId:e.id,at:e.timestamp,model:m.model??"unknown",input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,
+  rows.push({windowKey:mirrorKey(entry.sessionId,m),messageId:e.id,at:e.timestamp,model:m.model??"unknown",input:u.input??u.inputTokens??0,output:u.output??u.outputTokens??0,
    cacheRead:u.cacheRead??u.cacheReadTokens??0,cacheWrite:u.cacheWrite??u.cacheWriteTokens??0,total:u.totalTokens,stopReason:m.stopReason});
  }
  if(rows.length>2000) throw new Error("SUBSCRIPTION_TRANSCRIPT_LIMIT");
  const profileId=input.pool.managedProfileIds.includes(entry?.authProfileOverride) ? entry.authProfileOverride : undefined;
  console.log("SUBSCRIPTION_SNAPSHOT "+JSON.stringify({observedAtMs:Date.now(),sessionId:entry?.sessionId,profileId,source:entry?.authProfileOverrideSource,
   activeRunId:entry?.activeWriterRunId,clearedAutoPin,revision:input.pool.revision,rows}));
- process.exit(0);
+ ${native ? "return;" : "process.exit(0);"}
 } catch { console.log("SUBSCRIPTION_SNAPSHOT "+JSON.stringify({stage})); process.exit(1); }
 `;
+}
 
 export async function readSubscriptionRuntime(input: {
   sessionKey: string;
@@ -98,23 +116,19 @@ export async function readSubscriptionRuntime(input: {
   const configPath = input.configPath ?? resolveOpenclawConfigPath();
   const pool = await readSubscriptionPoolState(configPath);
   if (!pool || pool.phase === "exited" || /^agent:(?!main:)/i.test(input.sessionKey)) return null;
-  const sdkPath = await resolveRuntimeAuthSdk();
-  const require = createRequire(sdkPath);
-  const sessionSdk =
-    require.resolve("openclaw/plugin-sdk/session-store-runtime");
-  const snapshotSdk =
-    require.resolve("openclaw/plugin-sdk/runtime-config-snapshot");
-  const { default: JSON5 } = await import("json5");
-  const config: unknown = JSON5.parse(await fs.readFile(configPath, "utf8"));
+  const native = await usesNativeAuthCli(configPath);
+  let args = ["golem-runtime-auth", "subscription-session"];
+  let config: unknown;
+  if (!native) {
+    const sdkPath = await resolveRuntimeAuthSdk();
+    const require = createRequire(sdkPath);
+    const sdkPaths = [sdkPath, require.resolve("openclaw/plugin-sdk/session-store-runtime"), require.resolve("openclaw/plugin-sdk/runtime-config-snapshot")];
+    args = ["--input-type=module", "-e", subscriptionReaderProgram(false), ...sdkPaths.map(p => pathToFileURL(p).href)];
+    const { default: JSON5 } = await import("json5");
+    config = JSON5.parse(await fs.readFile(configPath, "utf8"));
+  }
   return new Promise((resolve, reject) => {
-    const child = spawn(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        reader,
-        ...[sdkPath, sessionSdk, snapshotSdk].map((p) => pathToFileURL(p).href),
-      ],
+    const child = spawn(native ? "openclaw" : process.execPath, args,
       {
         env: {
           ...process.env,
@@ -129,7 +143,7 @@ export async function readSubscriptionRuntime(input: {
       },
     );
     let output = "";
-    const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), native ? 60_000 : 15_000);
     child.stdout.on("data", (chunk) => {
       output += String(chunk);
       if (output.length > 2_000_000) child.kill("SIGKILL");
@@ -164,6 +178,6 @@ export async function readSubscriptionRuntime(input: {
     child.stdin.on("error", () => {
       /* sanitized close result owns errors */
     });
-    child.stdin.end(JSON.stringify({ ...input, pool, config }));
+    child.stdin.end(JSON.stringify({ ...input, pool, ...(native ? {} : { config }) }));
   });
 }

@@ -1,0 +1,24 @@
+name: Managed auth SDK
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  managed-refresh:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        openclaw: ['2026.11.6', '2026.11.13', '2026.12.6']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.1
+          cache: npm
+      - run: npm ci
+      - run: npm install --prefix "$RUNNER_TEMP/fixture" "openclaw@${{ matrix.openclaw }}"
+      - run: echo "$RUNNER_TEMP/fixture/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: npm run build
+      - run: npx --no-install vitest run src/agentControl/legacyCronRefusal.test.ts src/agentControl/runtimeAuthWriter.test.ts -t 'rejects legacy|persists an access-only'
+        env:
+          REQUIRE_OPENCLAW_AUTH_SDK: '1'

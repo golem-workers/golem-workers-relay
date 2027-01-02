@@ -22,6 +22,7 @@ type ReporterState = {
   lastAttemptAtMs: number | null;
   lastSuccessAtMs: number | null;
   lastAssigned: boolean | null;
+  lastSubscriptionError: string | null;
   lastError: string | null;
 };
 
@@ -243,6 +244,7 @@ export function createAuthorizationUsageReporter(input: {
     lastAttemptAtMs: null,
     lastSuccessAtMs: null,
     lastAssigned: null,
+    lastSubscriptionError: null,
     lastError: null,
   };
 
@@ -251,7 +253,14 @@ export function createAuthorizationUsageReporter(input: {
     state.running = true;
     state.lastAttemptAtMs = Date.now();
     try {
-      await input.flushSubscriptionUsage?.();
+      try {
+        await input.flushSubscriptionUsage?.();
+        state.lastSubscriptionError = null;
+      } catch {
+        // These are independent reports. Never convert a missing ledger into assigned usage.
+        state.lastSubscriptionError = "SUBSCRIPTION_USAGE_FLUSH_FAILED";
+        logger.warn({ error: state.lastSubscriptionError }, "Subscription usage flush failed; continuing agent report");
+      }
       const observedAt = new Date();
       const periodEnd = observedAt;
       const periodStart = new Date(observedAt.getTime() - input.lookbackDays * 86_400_000);
