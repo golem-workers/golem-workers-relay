@@ -21,8 +21,8 @@ export function sessionRunner(
     new GatewayClient(o),
 ) {
   return async (text: string, messageId: string): Promise<string> => {
-    const sessionKey = session.parse(configuredKey);
-    const budget = sessionKey === "agent:main:checker-maintenance" ? 600 : 90;
+    const sessionKey = session.parse(configuredKey || "agent:main:inbox");
+    const budget = ["agent:main:inbox", "agent:main:checker-maintenance"].includes(sessionKey) ? 600 : 90;
     const client = connect({
       ...auth,
       role: "operator",

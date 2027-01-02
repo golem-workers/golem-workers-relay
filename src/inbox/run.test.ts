@@ -45,7 +45,7 @@ it("sends one non-owner turn to the pinned working session and consumes its corr
   );
   expect(f.stop).toHaveBeenCalledOnce();
 });
-it("fails closed on scope expansion, wrong correlation, or a missing local destination", async () => {
+it("fails closed on scope expansion, wrong correlation, or an invalid local destination", async () => {
   const f = fixture(["operator.admin"]);
   await expect(f.run("hello", "one")).rejects.toThrow();
   expect(f.request).not.toHaveBeenCalled();
@@ -55,11 +55,31 @@ it("fails closed on scope expansion, wrong correlation, or a missing local desti
   await expect(
     sessionRunner(
       { url: "ws://localhost" },
-      undefined,
+      "invalid",
       f.connect,
     )("hello", "one"),
   ).rejects.toThrow();
 });
+it.each([undefined, ""])(
+  "uses a separate Inbox session without an override (%s)",
+  async (key) => {
+    const f = fixture();
+    await sessionRunner(
+      { url: "ws://localhost" },
+      key,
+      f.connect,
+    )("hello", "one");
+    expect(f.request).toHaveBeenCalledWith(
+      "agent",
+      expect.objectContaining({
+        sessionKey: "agent:main:inbox",
+        timeout: 600,
+        deliver: false,
+      }),
+      expect.anything(),
+    );
+  },
+);
 it("allows a late correlated maintenance answer without a second turn", async () => {
   const f = fixture();
   const run = sessionRunner({ url: "ws://localhost" }, "agent:main:checker-maintenance", f.connect);
