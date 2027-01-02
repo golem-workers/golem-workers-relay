@@ -975,15 +975,11 @@ the canonical JSON, regenerate/sync, and ship matching backend/Relay artifacts.
 Catalog updates are not hot-reloaded and do not prove per-account entitlement;
 authentication, endpoint, purpose and owner fences are still checked at apply.
 
-### Agent inbox working-session turns (staged)
-Only opt in on a designated agent with managed Telegram and a compatible backend.
-Pin its full working session in `GOLEM_INBOX_SESSION_KEY` (for example
-`agent:main:main` when that is the intended session). External callers cannot
-select it. An admitted request uses the configured agent's model, history,
-workspace and normal tool policy. Treat exact commands and Telegram approvals
-as permission to run that work and return its answer to the key holder.
-Only the reduced operator.write gateway connection is used, never a gateway
-admin connection. No direct channel delivery: the backend posts the bound Telegram receipt.
+### Agent inbox working-session turns
+Inbox uses agent:main:inbox by default, separate from the main conversation.
+An optional GOLEM_INBOX_SESSION_KEY overrides it locally. External callers cannot select the session.
+The backend supplies the key prompt and request; answers return through Inbox.
+Only operator.write is used, never a gateway admin connection. No direct channel delivery: the backend handles receipts.
 A durable exclusive marker precedes the RPC. Read by message ID after an
 uncertain result; never replay or infer answers from chat history. Keep
 /var/lib/golem-inbox/receipts on persistent disk. Older, unversioned submissions
